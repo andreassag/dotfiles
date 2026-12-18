@@ -5,8 +5,7 @@
 	    "ghcr.io/devcontainers-extra/features/shellcheck:1": {},
 	    "ghcr.io/devcontainers-extra/features/shfmt:1": {},
 	    "ghcr.io/edouard-lopez/devcontainer-features/bats:0": {},
-	    "ghcr.io/devcontainers-extra/features/pre-commit:2": {},
-	    "EditorConfig.EditorConfig": {}
+	    "ghcr.io/devcontainers-extra/features/pre-commit:2": {}
 	},
 	"hostRequirements": {
 		"cpus": 2,
