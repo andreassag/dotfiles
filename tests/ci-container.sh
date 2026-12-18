@@ -10,7 +10,10 @@ if command -v apt-get >/dev/null 2>&1; then
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bats bash git curl tar ca-certificates
 elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y -q bats bash git curl tar ca-certificates
+    DNF_PKGS="bats bash git tar ca-certificates"
+    command -v curl >/dev/null 2>&1 || DNF_PKGS="$DNF_PKGS curl"
+    # shellcheck disable=SC2086
+    dnf install -y -q $DNF_PKGS
 elif command -v apk >/dev/null 2>&1; then
     apk add --no-cache bats bash git curl tar ca-certificates ncurses
 fi

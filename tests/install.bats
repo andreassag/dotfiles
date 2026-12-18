@@ -143,3 +143,31 @@ EOF
     run git -C "$repo" check-ignore -q .env
     [ "$status" -ne 0 ]
 }
+
+@test "dnf package check recognizes RPM virtual provides (e.g. curl-minimal, wget2-wget)" {
+    local sysbin="${TEST_HOME}/sysbin"
+    build_isolated_sysbin "$sysbin"
+    create_stub_bin "$sysbin" "dnf" "echo \"\$*\" >> \"${TEST_HOME}/dnf.calls\"; exit 0"
+    cat >"${sysbin}/rpm" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "-q" ] && [ "${2:-}" = "--whatprovides" ]; then
+    case "${3:-}" in
+        curl | wget) exit 0 ;;
+    esac
+    exit 1
+fi
+if [ "${1:-}" = "-q" ]; then
+    case "${2:-}" in
+        curl | wget) exit 1 ;;
+        *) exit 0 ;;
+    esac
+fi
+exit 1
+EOF
+    chmod +x "${sysbin}/rpm"
+
+    run env PATH="$sysbin" "${REPO_ROOT}/install.sh" --no-binaries
+    [ "$status" -eq 0 ]
+    grep -Fq "skipping package manager update" "${TEST_HOME}/.dotfiles-install.log"
+    [ ! -e "${TEST_HOME}/dnf.calls" ]
+}
