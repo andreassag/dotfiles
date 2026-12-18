@@ -1,12 +1,7 @@
 {
 	"name": "Development container for dotfiles repository",
 	"image": "mcr.microsoft.com/devcontainers/base:ubuntu",
-	"features": {
-	    "ghcr.io/devcontainers-extra/features/shellcheck:1": {},
-	    "ghcr.io/devcontainers-extra/features/shfmt:1": {},
-	    "ghcr.io/edouard-lopez/devcontainer-features/bats:0": {},
-	    "ghcr.io/devcontainers-extra/features/pre-commit:2": {}
-	},
+	"features": {},
 	"hostRequirements": {
 		"cpus": 2,
 		"memory": "4gb",
