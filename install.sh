@@ -173,7 +173,7 @@ is_package_installed() {
             dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"
             ;;
         dnf | yum | zypper)
-            rpm -q "$pkg" >/dev/null 2>&1
+            rpm -q "$pkg" >/dev/null 2>&1 || rpm -q --whatprovides "$pkg" >/dev/null 2>&1
             ;;
         apk)
             apk info -e "$pkg" >/dev/null 2>&1
