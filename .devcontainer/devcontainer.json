@@ -2,12 +2,11 @@
 	"name": "Development container for dotfiles repository",
 	"image": "mcr.microsoft.com/devcontainers/base:ubuntu",
 	"features": {
-    "ghcr.io/devcontainers-extra/features/shellcheck:1": {},
-    "ghcr.io/devcontainers-extra/features/shfmt:1": {},
-    "ghcr.io/edouard-lopez/devcontainer-features/bats:0": {},
-    "ghcr.io/devcontainers-extra/features/pre-commit:2": {},
-    "mads-hartmann.bash-ide-vscode": {},
-    "EditorConfig.EditorConfig": {}
+	    "ghcr.io/devcontainers-extra/features/shellcheck:1": {},
+	    "ghcr.io/devcontainers-extra/features/shfmt:1": {},
+	    "ghcr.io/edouard-lopez/devcontainer-features/bats:0": {},
+	    "ghcr.io/devcontainers-extra/features/pre-commit:2": {},
+	    "EditorConfig.EditorConfig": {}
 	},
 	"hostRequirements": {
 		"cpus": 2,
@@ -18,11 +17,11 @@
 		"vscode": {
 			"extensions": [
 				"google.google-antigravity",
-        "timonwong.shellcheck",
-        "foxundermoon.shell-format",
-        "mads-hartmann.bash-ide-vscode",
-        "editorconfig.editorconfig",
-        "jetmartin.bats"
+		        "timonwong.shellcheck",
+		        "foxundermoon.shell-format",
+		        "mads-hartmann.bash-ide-vscode",
+		        "editorconfig.editorconfig",
+		        "jetmartin.bats"
 			],
 			"settings": {
 				"bashIde.shellcheckPath": "shellcheck",
