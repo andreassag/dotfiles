@@ -7,7 +7,7 @@
 			"configureZshAsDefaultShell": false
 		}
 	},
-	"postCreateCommand": "sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck shfmt bats zsh pre-commit && pre-commit install",
+	"postCreateCommand": "sudo mkdir -p \"$HOME/.local/bin\" && sudo chown -R \"$(id -u):$(id -g)\" \"$HOME/.local\" && sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck shfmt bats zsh pre-commit && pre-commit install",
 	"hostRequirements": {
 		"cpus": 2,
 		"memory": "4gb",
