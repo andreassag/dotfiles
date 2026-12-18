@@ -1,0 +1,22 @@
+set nocompatible
+syntax on
+filetype plugin indent on
+
+set number
+set relativenumber
+
+set expandtab
+set tabstop=4
+set shiftwidth=4
+set smartindent
+
+set ignorecase
+set smartcase
+set incsearch
+set hlsearch
+
+set mouse=a
+set hidden
+set scrolloff=5
+set backspace=indent,eol,start
+set wildmenu

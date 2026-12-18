@@ -2,10 +2,9 @@
     defaultBranch = main
 
 [core]
-    editor = vim
     autocrlf = input
     whitespace = fix,-indent-with-non-tab,trailing-space,cr-at-eol
-    excludesfile = ~/git/.gitignore
+    excludesfile = ~/.config/git/ignore
     pager = less -FRX
 
 [color]
@@ -30,6 +29,9 @@
 [diff]
     colorMoved = default
 
+[rerere]
+    enabled = true
+
 [alias]
     st = status
     co = checkout
@@ -44,8 +46,8 @@
     wip = !git add -A && git commit -m 'WIP'
     aliases = config --get-regexp alias
 
-[credential]
-    helper = store
+[include]
+    path = ~/.config/git/delta.gitconfig
 
 [include]
     path = ~/.gitconfig.local

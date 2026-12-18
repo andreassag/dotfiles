@@ -1,0 +1,46 @@
+name: Keepalive
+
+on:
+  schedule:
+    # Check twice a month; commits only if last commit is >= 50 days old
+    # to prevent GitHub from disabling scheduled workflows after 60 days.
+    - cron: "0 0 1,15 * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Create a keepalive commit even if the repository had recent activity"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    name: Keep scheduled workflows active
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Create empty keepalive commit if inactive >= 50 days
+        env:
+          FORCE_COMMIT: ${{ inputs.force || 'false' }}
+        run: |
+          last_commit_epoch="$(git log -1 --format=%ct)"
+          now_epoch="$(date +%s)"
+          age_days="$(( (now_epoch - last_commit_epoch) / 86400 ))"
+          echo "Days since last commit: ${age_days}"
+
+          if [ "$FORCE_COMMIT" = "true" ] || [ "$age_days" -ge 50 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keepalive scheduled workflows [skip ci]"
+            git push
+            echo "Pushed keepalive commit."
+          else
+            echo "Repository is active (${age_days} < 50 days); no keepalive commit needed."
+          fi

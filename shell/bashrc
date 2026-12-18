@@ -1,0 +1,90 @@
+# shellcheck shell=bash
+# Interactive Bash configuration managed by dotfiles
+
+# If not running interactively, don't do anything
+case $- in
+    *i*) ;;
+    *) return ;;
+esac
+
+if [[ -z "${DOTFILES_DIR:-}" ]]; then
+    DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    export DOTFILES_DIR
+fi
+
+# History settings
+HISTCONTROL=ignoreboth:erasedups
+HISTSIZE=10000
+HISTFILESIZE=20000
+shopt -s histappend
+shopt -s checkwinsize
+shopt -s globstar 2>/dev/null || true
+
+# Shared environment, aliases, and functions
+if [[ -f "$DOTFILES_DIR/shell/env.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$DOTFILES_DIR/shell/env.sh"
+fi
+
+if [[ -f "$DOTFILES_DIR/shell/aliases.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$DOTFILES_DIR/shell/aliases.sh"
+fi
+
+if [[ -f "$DOTFILES_DIR/shell/functions.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "$DOTFILES_DIR/shell/functions.sh"
+fi
+
+# Programmable bash completion
+if ! shopt -oq posix; then
+    if [[ -f /usr/share/bash-completion/bash_completion ]]; then
+        # shellcheck source=/dev/null
+        source /usr/share/bash-completion/bash_completion
+    elif [[ -f /etc/bash_completion ]]; then
+        # shellcheck source=/dev/null
+        source /etc/bash_completion
+    fi
+fi
+
+# NVM bash completion (if installed)
+if [[ -s "${NVM_DIR:-$HOME/.nvm}/bash_completion" ]]; then
+    # shellcheck source=/dev/null
+    source "${NVM_DIR:-$HOME/.nvm}/bash_completion"
+fi
+
+# Prompt: Starship with clean native Bash fallback (skip Starship on dumb terminals)
+if [[ "${TERM:-dumb}" != "dumb" ]] && command -v starship >/dev/null 2>&1; then
+    eval "$(starship init bash)"
+else
+    PS1='\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
+fi
+
+# Fuzzy finder (fzf)
+if command -v fzf >/dev/null 2>&1; then
+    if fzf --bash >/dev/null 2>&1; then
+        eval "$(fzf --bash)"
+    elif [[ -f /usr/share/doc/fzf/examples/key-bindings.bash ]]; then
+        # shellcheck source=/dev/null
+        source /usr/share/doc/fzf/examples/key-bindings.bash
+    elif [[ -f /usr/share/fzf/key-bindings.bash ]]; then
+        # shellcheck source=/dev/null
+        source /usr/share/fzf/key-bindings.bash
+    fi
+fi
+
+# Smarter cd (zoxide)
+if command -v zoxide >/dev/null 2>&1; then
+    eval "$(zoxide init bash)"
+fi
+
+# Directory-scoped environment variables (direnv)
+if command -v direnv >/dev/null 2>&1; then
+    eval "$(direnv hook bash)"
+fi
+
+# Load local customizations if they exist
+if [[ -f "$HOME/.bashrc.local" ]]; then
+    # shellcheck source=/dev/null
+    source "$HOME/.bashrc.local"
+fi

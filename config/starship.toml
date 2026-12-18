@@ -1,0 +1,70 @@
+# Pure-ASCII / Nerd-Font-free Starship configuration for devcontainers & Codespaces
+add_newline = false
+command_timeout = 500
+
+format = """
+${env_var.CODESPACES}\
+${env_var.REMOTE_CONTAINERS}\
+$username\
+$hostname\
+$directory\
+$git_branch\
+$git_status\
+$cmd_duration\
+$status\
+$character"""
+
+[env_var.CODESPACES]
+variable = "CODESPACES"
+format = '[\[[codespace](bold cyan)\] ](dimmed white)'
+disabled = false
+
+[env_var.REMOTE_CONTAINERS]
+variable = "REMOTE_CONTAINERS"
+format = '[\[[container](bold cyan)\] ](dimmed white)'
+disabled = false
+
+[username]
+show_always = false
+format = "[$user](bold green)@"
+
+[hostname]
+ssh_only = true
+format = "[$hostname](bold green):"
+
+[directory]
+truncation_length = 4
+truncate_to_repo = true
+style = "bold blue"
+
+[git_branch]
+symbol = "git:"
+format = "on [$symbol$branch]($style) "
+style = "bold purple"
+
+[git_status]
+format = '([\[$all_status$ahead_behind\]]($style) )'
+style = "bold red"
+ahead = "^"
+behind = "v"
+diverged = "<>"
+modified = "!"
+untracked = "?"
+staged = "+"
+deleted = "x"
+renamed = "r"
+stashed = "$"
+conflicted = "="
+
+[cmd_duration]
+min_time = 2000
+format = "took [$duration](bold yellow) "
+
+[status]
+disabled = false
+symbol = "x "
+format = "[$symbol$status](bold red) "
+
+[character]
+success_symbol = "[>](bold green)"
+error_symbol = "[>](bold red)"
