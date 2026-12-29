@@ -49,6 +49,7 @@ ports() {
 }
 
 # Prune local git branches already merged into the current branch
+unalias gclean 2>/dev/null || true
 gclean() {
     if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         printf '%s\n' "gclean: not inside a git repository" >&2

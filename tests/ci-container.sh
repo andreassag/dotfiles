@@ -56,14 +56,15 @@ EOF
     done
 
     echo "=== Verifying interactive bash & zsh ==="
-    bash -ic "alias gs >/dev/null && declare -F mkcd >/dev/null"
+    bash -ic "alias gs >/dev/null && declare -F mkcd >/dev/null && declare -F gclean >/dev/null"
     if command -v zsh >/dev/null 2>&1; then
-        zsh -ic "alias gs >/dev/null && whence -f mkcd >/dev/null"
+        zsh -ic "alias gs >/dev/null && whence -f mkcd >/dev/null && whence -f gclean >/dev/null && whence -f ta >/dev/null"
     fi
 
     echo "=== Verifying idempotency & skipped apt-get update on 2nd run ==="
     : >"$HOME/.dotfiles-install.log"
-    # Force apt script re-check by clearing chezmoi persistent scriptState
+    # Clear chezmoi persistent state for the apt run_onchange script so the 2nd run actually re-checks
+    chezmoi state delete --bucket=entryState --key="$HOME/.chezmoiscripts/10-install-apt-packages.sh" >/dev/null 2>&1 || true
     chezmoi state delete-bucket --bucket=scriptState >/dev/null 2>&1 || true
     CODESPACES=true /dotfiles/install.sh
     grep -Fq "skipping apt-get update" "$HOME/.dotfiles-install.log"
