@@ -204,3 +204,59 @@ EOF
     run git -C "$repo" check-ignore -q AGENTS.md
     [ "$status" -ne 0 ]
 }
+
+@test "fresh chezmoi install via curl does not corrupt CHEZMOI_BIN with log output" {
+    local real_chezmoi
+    real_chezmoi="$(command -v chezmoi)"
+
+    local sysbin="${TEST_HOME}/sysbin"
+    build_isolated_sysbin "$sysbin"
+    rm -f "${sysbin}/chezmoi"
+
+    cat >"${sysbin}/curl" <<EOF
+#!/bin/sh
+cat <<'SCRIPT'
+#!/bin/sh
+echo "info installing fake chezmoi"
+if [ "\$1" = "-b" ] && [ -n "\$2" ]; then
+    mkdir -p "\$2"
+    ln -sfn "${real_chezmoi}" "\$2/chezmoi"
+fi
+SCRIPT
+EOF
+    chmod +x "${sysbin}/curl"
+
+    run env PATH="$sysbin" DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal
+    [ "$status" -eq 0 ]
+    [ -L "${TEST_HOME}/.local/bin/chezmoi" ]
+    [ -f "${TEST_HOME}/.config/git/config" ]
+    [ -f "${TEST_HOME}/.bashrc" ]
+}
+
+@test "install.sh runs cleanly under POSIX /bin/sh" {
+    run sh "${REPO_ROOT}/install.sh" --help
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"--repo"* ]]
+    [[ "$output" == *"--branch"* ]]
+    [[ "$output" == *"--dir"* ]]
+
+    run sh "${REPO_ROOT}/install.sh" --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"DRY-RUN"* ]]
+    [ -z "$(ls -A "$TEST_HOME")" ]
+}
+
+@test "remote sh -c one-liner clones into ~/.local/share/chezmoi and applies dotfiles" {
+    local script_body
+    script_body="$(cat "${REPO_ROOT}/install.sh")"
+
+    run env DOTFILES_ENV=container sh -c "$script_body" -- \
+        --repo "file://${REPO_ROOT}" \
+        --branch feat/chezmoi-unified \
+        --minimal \
+        --non-interactive
+    [ "$status" -eq 0 ]
+    [ -d "${TEST_HOME}/.local/share/chezmoi/.git" ]
+    [ -f "${TEST_HOME}/.config/git/config" ]
+    [ -f "${TEST_HOME}/.bashrc" ]
+}
