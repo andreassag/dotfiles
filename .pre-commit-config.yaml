@@ -20,16 +20,10 @@ repos:
         name: ShellCheck
         entry: shellcheck -x
         language: system
-        files: ^(install\.sh|bin/.*\.sh|shell/(bashrc|env\.sh|aliases\.sh|functions\.sh)|tests/.*\.(sh|bash|bats))$
+        files: ^(install\.sh|scripts/.*\.sh|home/modify_dot_.*|home/private_dot_local/bin/executable_wsl-cleanup|home/private_dot_config/dotfiles/shell/functions\.sh|tests/.*\.(sh|bash|bats))$
 
       - id: shfmt
         name: shfmt
         entry: shfmt -d -i 4 -ci
         language: system
-        files: ^(install\.sh|bin/.*\.sh|shell/(bashrc|env\.sh|aliases\.sh|functions\.sh)|tests/ci-container\.sh)$
-
-      - id: zsh-syntax
-        name: Zsh syntax check
-        entry: zsh -n
-        language: system
-        files: ^shell/zshrc$
+        files: ^(install\.sh|scripts/.*\.sh|home/modify_dot_.*|home/private_dot_config/dotfiles/shell/functions\.sh|tests/ci-container\.sh)$

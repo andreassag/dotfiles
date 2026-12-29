@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    printf '[%s] %s\n' "$level" "$msg"
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+{{- if or (ne .profile "full") .is_container (not .install_binaries) }}
+log_msg "INFO" "Skipping uv/uvx installation (profile={{ .profile }}, env={{ .env }})"
+exit 0
+{{- else }}
+if PATH="${HOME}/.local/bin:${PATH}" command -v uv >/dev/null 2>&1; then
+    log_msg "INFO" "uv already available at $(PATH="${HOME}/.local/bin:${PATH}" command -v uv)"
+    exit 0
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+    log_msg "WARN" "curl not found; skipping uv installation"
+    exit 0
+fi
+
+log_msg "INFO" "Installing uv and uvx via official Astral installer into ~/.local/bin"
+mkdir -p "${HOME}/.local/bin"
+curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="${HOME}/.local/bin" UV_NO_MODIFY_PATH=1 sh
+{{- end }}

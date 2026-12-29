@@ -5,10 +5,10 @@ on:
     branches: [main]
     paths:
       - "install.sh"
-      - "bin/**"
-      - "shell/**"
-      - "git/**"
-      - "config/**"
+      - "scripts/**"
+      - "home/**"
+      - ".chezmoiroot"
+      - ".wslconfig.example"
       - "tests/**"
       - ".devcontainer/**"
       - ".github/**"
@@ -18,10 +18,10 @@ on:
   pull_request:
     paths:
       - "install.sh"
-      - "bin/**"
-      - "shell/**"
-      - "git/**"
-      - "config/**"
+      - "scripts/**"
+      - "home/**"
+      - ".chezmoiroot"
+      - ".wslconfig.example"
       - "tests/**"
       - ".devcontainer/**"
       - ".github/**"

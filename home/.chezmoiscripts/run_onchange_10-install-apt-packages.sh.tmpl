@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+{{- if not .install_packages }}
+log_msg "INFO" "Skipping apt package installation (disabled by profile/flag)"
+exit 0
+{{- else }}
+if ! command -v apt-get >/dev/null 2>&1 || ! command -v dpkg-query >/dev/null 2>&1; then
+    log_msg "WARN" "This dotfiles repo targets Debian/Ubuntu (apt-get not found); skipping OS packages"
+    exit 0
+fi
+
+SUDO_CMD=()
+prepare_privilege() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        SUDO_CMD=()
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        return 1
+    fi
+    if sudo -n true 2>/dev/null; then
+        SUDO_CMD=(sudo -n)
+        return 0
+    fi
+    {{- if and (not .non_interactive) (not .is_container) }}
+    if [[ -t 0 && -z "${CI:-}" ]]; then
+        log_msg "INFO" "Requesting sudo credentials for apt package installation..."
+        if sudo -v; then
+            SUDO_CMD=(sudo)
+            return 0
+        fi
+    fi
+    {{- end }}
+    return 1
+}
+
+is_pkg_installed() {
+    local status
+    status="$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)"
+    [[ "$status" == *"install ok installed"* ]]
+}
+
+optional_bin_name() {
+    case "$1" in
+        git-delta) printf '%s\n' "delta" ;;
+        wl-clipboard) printf '%s\n' "wl-copy" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+REQUIRED_PKGS=(
+{{- range .apt.standard }}
+    {{ . | quote }}
+{{- end }}
+{{- if eq .profile "full" }}
+{{- range .apt.full_common }}
+    {{ . | quote }}
+{{- end }}
+{{- if not .is_container }}
+{{- range .apt.full_non_container }}
+    {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+)
+
+OPTIONAL_PKGS=(
+{{- range .apt.modern_optional }}
+    {{ . | quote }}
+{{- end }}
+{{- if eq .profile "full" }}
+{{- range .apt.full_optional }}
+    {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if .is_desktop }}
+{{- range .apt.desktop_optional }}
+    {{ . | quote }}
+{{- end }}
+{{- end }}
+)
+
+has_apt_cache=false
+if compgen -G "/var/lib/apt/lists/*_Packages*" >/dev/null 2>&1; then
+    has_apt_cache=true
+fi
+
+missing_required=()
+for pkg in "${REQUIRED_PKGS[@]}"; do
+    if ! is_pkg_installed "$pkg"; then
+        missing_required+=("$pkg")
+    fi
+done
+
+missing_optional=()
+for pkg in "${OPTIONAL_PKGS[@]}"; do
+    bin_name="$(optional_bin_name "$pkg")"
+    if is_pkg_installed "$pkg" || PATH="${HOME}/.local/bin:${PATH}" command -v "$bin_name" >/dev/null 2>&1; then
+        continue
+    fi
+    if [[ "$has_apt_cache" == "true" ]]; then
+        if ! apt-cache show "$pkg" >/dev/null 2>&1; then
+            continue
+        fi
+    fi
+    missing_optional+=("$pkg")
+done
+
+if [[ ${#missing_required[@]} -eq 0 && ${#missing_optional[@]} -eq 0 ]]; then
+    log_msg "INFO" "All requested apt packages are already installed; skipping apt-get update"
+    if command -v git-lfs >/dev/null 2>&1; then
+        git lfs install --skip-repo >/dev/null 2>&1 || true
+    fi
+    exit 0
+fi
+
+if ! prepare_privilege; then
+    log_msg "WARN" "Privilege escalation unavailable; skipping apt install of: ${missing_required[*]} ${missing_optional[*]}"
+    exit 0
+fi
+
+log_msg "INFO" "Updating apt package lists..."
+"${SUDO_CMD[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+
+to_install=("${missing_required[@]}")
+for pkg in "${missing_optional[@]}"; do
+    if apt-cache show "$pkg" >/dev/null 2>&1; then
+        to_install+=("$pkg")
+    else
+        log_msg "INFO" "Optional apt package '${pkg}' unavailable in this distro release; skipping"
+    fi
+done
+
+if [[ ${#to_install[@]} -eq 0 ]]; then
+    log_msg "INFO" "No additional apt packages available to install"
+    exit 0
+fi
+
+log_msg "INFO" "Installing ${#to_install[@]} apt packages: ${to_install[*]}"
+if ! "${SUDO_CMD[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold \
+    "${to_install[@]}"; then
+    log_msg "WARN" "Batch apt install encountered errors; retrying packages individually"
+    for pkg in "${to_install[@]}"; do
+        "${SUDO_CMD[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef \
+            -o Dpkg::Options::=--force-confold \
+            "$pkg" || log_msg "WARN" "Could not install apt package '${pkg}'; continuing"
+    done
+fi
+
+if command -v git-lfs >/dev/null 2>&1; then
+    git lfs install --skip-repo >/dev/null 2>&1 || true
+fi
+{{- end }}

@@ -7,7 +7,7 @@
 			"configureZshAsDefaultShell": false
 		}
 	},
-	"postCreateCommand": "sudo mkdir -p \"$HOME/.local/bin\" && sudo chown -R \"$(id -u):$(id -g)\" \"$HOME/.local\" && sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck shfmt bats zsh pre-commit && pre-commit install",
+	"postCreateCommand": "sudo mkdir -p \"$HOME/.local/bin\" && sudo chown -R \"$(id -u):$(id -g)\" \"$HOME/.local\" && sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck shfmt bats zsh pre-commit && sh -c \"$(curl -fsLS https://get.chezmoi.io)\" -- -b \"$HOME/.local/bin\" && pre-commit install",
 	"hostRequirements": {
 		"cpus": 2,
 		"memory": "4gb",
@@ -32,9 +32,13 @@
 					".bash_profile": "shellscript",
 					".bash_aliases": "shellscript",
 					".profile": "shellscript",
-					"bashrc": "shellscript",
-					"env.sh": "shellscript",
-					"aliases.sh": "shellscript",
+					"modify_dot_bashrc": "shellscript",
+					"modify_dot_zshrc": "shellscript",
+					"executable_wsl-cleanup": "shellscript",
+					"bashrc.tmpl": "shellscript",
+					"zshrc.tmpl": "shellscript",
+					"env.sh.tmpl": "shellscript",
+					"aliases.sh.tmpl": "shellscript",
 					"functions.sh": "shellscript",
 					"*.bats": "bats"
 				},

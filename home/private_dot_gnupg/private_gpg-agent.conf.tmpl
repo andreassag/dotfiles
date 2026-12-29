@@ -1,0 +1,8 @@
+# GnuPG agent configuration (managed by chezmoi)
+default-cache-ttl 86400
+max-cache-ttl 86400
+{{- if and .is_desktop (stat "/usr/bin/pinentry-gnome3") }}
+pinentry-program /usr/bin/pinentry-gnome3
+{{- else if stat "/usr/bin/pinentry-curses" }}
+pinentry-program /usr/bin/pinentry-curses
+{{- end }}

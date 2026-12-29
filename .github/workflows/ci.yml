@@ -5,19 +5,21 @@ on:
     branches: [main]
     paths:
       - "install.sh"
-      - "bin/**"
-      - "shell/**"
-      - "git/**"
-      - "config/**"
+      - "scripts/**"
+      - "home/**"
+      - "secrets/**"
+      - ".chezmoiroot"
+      - ".wslconfig.example"
       - "tests/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
       - "install.sh"
-      - "bin/**"
-      - "shell/**"
-      - "git/**"
-      - "config/**"
+      - "scripts/**"
+      - "home/**"
+      - "secrets/**"
+      - ".chezmoiroot"
+      - ".wslconfig.example"
       - "tests/**"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
@@ -31,28 +33,79 @@ concurrency:
 
 jobs:
   lint:
-    name: ShellCheck, shfmt & Zsh syntax
+    name: ShellCheck, shfmt & template validation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install lint tools
+      - name: Install lint tools & chezmoi
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck shfmt zsh
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck shfmt zsh curl python3
+          sh -c "$(curl -fsLS https://get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run ShellCheck
+      - name: Run ShellCheck on static scripts
         run: |
-          shellcheck -x install.sh bin/install-tools.sh shell/bashrc shell/env.sh shell/aliases.sh shell/functions.sh tests/test_helper.bash tests/ci-container.sh tests/install.bats tests/shell.bats
+          shellcheck -x \
+            install.sh \
+            scripts/install-tools.sh \
+            scripts/install-fonts.sh \
+            home/modify_dot_bashrc \
+            home/modify_dot_zshrc \
+            home/private_dot_local/bin/executable_wsl-cleanup \
+            home/private_dot_config/dotfiles/shell/functions.sh \
+            tests/test_helper.bash \
+            tests/ci-container.sh \
+            tests/install.bats \
+            tests/shell.bats
 
       - name: Check formatting with shfmt
         run: |
-          shfmt -d -i 4 -ci install.sh bin/install-tools.sh shell/bashrc shell/env.sh shell/aliases.sh shell/functions.sh tests/ci-container.sh
+          shfmt -d -i 4 -ci \
+            install.sh \
+            scripts/install-tools.sh \
+            scripts/install-fonts.sh \
+            home/modify_dot_bashrc \
+            home/modify_dot_zshrc \
+            home/private_dot_config/dotfiles/shell/functions.sh \
+            tests/ci-container.sh
 
-      - name: Validate Zsh syntax
+      - name: Render & validate chezmoi templates across environments
         run: |
-          zsh -n shell/zshrc
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          for target_env in container wsl desktop; do
+            echo "=== Validating rendered templates for env=${target_env} ==="
+            cfg="${tmp}/${target_env}.toml"
+            DOTFILES_ENV="$target_env" DOTFILES_NON_INTERACTIVE=true \
+              chezmoi init --config "$cfg" --persistent-state "${tmp}/${target_env}.boltdb" --cache "${tmp}/cache-${target_env}" --source "$PWD"
+
+            chezmoi execute-template --config "$cfg" --source "$PWD" < home/private_dot_config/starship.toml.tmpl > "${tmp}/starship.toml"
+            python3 -c "import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb'))" "${tmp}/starship.toml"
+
+            for f in home/private_dot_config/dotfiles/shell/env.sh.tmpl \
+                     home/private_dot_config/dotfiles/shell/aliases.sh.tmpl \
+                     home/private_dot_config/dotfiles/shell/bashrc.tmpl \
+                     home/.chezmoiscripts/run_onchange_10-install-apt-packages.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_20-install-modern-binaries.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_30-install-uv.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_40-install-snaps.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_45-install-fonts.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_50-setup-wsl-system.sh.tmpl \
+                     home/.chezmoiscripts/run_after_55-setup-gpg.sh.tmpl \
+                     home/.chezmoiscripts/run_after_60-setup-shims-and-delta.sh.tmpl; do
+              out="${tmp}/$(basename "${f%.tmpl}")"
+              chezmoi execute-template --config "$cfg" --source "$PWD" < "$f" > "$out"
+              shellcheck -x "$out"
+            done
+
+            chezmoi execute-template --config "$cfg" --source "$PWD" < home/private_dot_config/dotfiles/shell/zshrc.tmpl > "${tmp}/zshrc"
+            zsh -n "${tmp}/zshrc"
+          done
 
   test:
     name: Matrix (${{ matrix.name }})
@@ -65,14 +118,11 @@ jobs:
           - name: ubuntu-24.04
             image: ubuntu:24.04
             user: root
+          - name: ubuntu-26.04
+            image: ubuntu:26.04
+            user: root
           - name: debian-bookworm
             image: debian:bookworm
-            user: root
-          - name: fedora-41
-            image: fedora:41
-            user: root
-          - name: alpine-3.21
-            image: alpine:3.21
             user: root
           - name: devcontainers-ubuntu
             image: mcr.microsoft.com/devcontainers/base:ubuntu

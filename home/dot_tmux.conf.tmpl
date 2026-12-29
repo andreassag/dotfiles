@@ -1,0 +1,36 @@
+# Enable mouse support for scrolling, pane selection, and resizing
+set -g mouse on
+
+# Large scrollback buffer for logs
+set -g history-limit 50000
+
+# Fast escape time
+set -sg escape-time 10
+
+# 1-based numbering and auto-renumbering when windows close
+set -g base-index 1
+setw -g pane-base-index 1
+set -g renumber-windows on
+
+# Truecolor terminal support and OSC 52 clipboard integration
+set -g default-terminal "tmux-256color"
+set -as terminal-features ",*:RGB"
+set -g set-clipboard on
+{{- if .is_wsl }}
+
+# Forward mouse selections to Windows clipboard inside WSL2
+bind -T copy-mode MouseDragEnd1Pane send -X copy-pipe-and-cancel "clip.exe"
+bind -T copy-mode-vi MouseDragEnd1Pane send -X copy-pipe-and-cancel "clip.exe"
+{{- else if .is_desktop }}
+
+# Forward mouse selections to Wayland clipboard when wl-copy is available
+if-shell "command -v wl-copy >/dev/null 2>&1" "bind -T copy-mode MouseDragEnd1Pane send -X copy-pipe-and-cancel 'wl-copy'; bind -T copy-mode-vi MouseDragEnd1Pane send -X copy-pipe-and-cancel 'wl-copy'"
+{{- end }}
+
+# Intuitive pane splits and new windows in current working directory
+bind | split-window -h -c "#{pane_current_path}"
+bind - split-window -v -c "#{pane_current_path}"
+bind c new-window -c "#{pane_current_path}"
+
+# Reload tmux config
+bind r source-file ~/.tmux.conf \; display-message "tmux.conf reloaded"

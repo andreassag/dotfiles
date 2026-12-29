@@ -11,3 +11,9 @@ Thumbs.db
 *.backup
 *.log
 .tmp/
+
+# Local secrets (never commit plaintext keys)
+key.txt
+*.asc
+*.key
+ownertrust.txt

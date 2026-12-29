@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+GIT_CONFIG_DIR="${HOME}/.config/git"
+GPG_GITCONFIG="${GIT_CONFIG_DIR}/gpg.gitconfig"
+
+{{- if or .is_container (eq .profile "minimal") }}
+rm -f "$GPG_GITCONFIG"
+exit 0
+{{- else }}
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+if ! command -v gpg >/dev/null 2>&1; then
+    log_msg "WARN" "gpg not found; skipping GPG import and Git signing setup"
+    rm -f "$GPG_GITCONFIG"
+    exit 0
+fi
+
+GPG_KEY_ID={{ .gpg_key_id | quote }}
+AGE_KEY={{ joinPath .chezmoi.homeDir ".config/chezmoi/key.txt" | quote }}
+SECRETS_DIR={{ joinPath .chezmoi.workingTree "secrets/gpg" | quote }}
+CHEZMOI_BIN={{ .chezmoi.executable | quote }}
+CHEZMOI_CFG={{ .chezmoi.configFile | quote }}
+
+if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+    if [[ -f "$AGE_KEY" && -f "${SECRETS_DIR}/public_key.asc.age" && -f "${SECRETS_DIR}/private_key.asc.age" && -f "${SECRETS_DIR}/ownertrust.txt.age" ]]; then
+        log_msg "INFO" "Decrypting and importing GPG signing key ${GPG_KEY_ID} in memory"
+        mkdir -p "${HOME}/.gnupg"
+        chmod 700 "${HOME}/.gnupg"
+
+        if "$CHEZMOI_BIN" decrypt --config "$CHEZMOI_CFG" "${SECRETS_DIR}/public_key.asc.age" | gpg --batch --import >/dev/null 2>&1; then
+            log_msg "INFO" "Imported GPG public key"
+        else
+            log_msg "WARN" "Failed to import GPG public key"
+        fi
+
+        if "$CHEZMOI_BIN" decrypt --config "$CHEZMOI_CFG" "${SECRETS_DIR}/private_key.asc.age" | gpg --batch --import >/dev/null 2>&1; then
+            log_msg "INFO" "Imported GPG secret key"
+        else
+            log_msg "WARN" "Failed to import GPG secret key (if passphrase-protected, import manually in an interactive terminal)"
+        fi
+
+        if "$CHEZMOI_BIN" decrypt --config "$CHEZMOI_CFG" "${SECRETS_DIR}/ownertrust.txt.age" | gpg --import-ownertrust >/dev/null 2>&1; then
+            log_msg "INFO" "Imported GPG ownertrust"
+        else
+            log_msg "WARN" "Failed to import GPG ownertrust"
+        fi
+
+        if command -v gpgconf >/dev/null 2>&1; then
+            gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+        fi
+    elif [[ ! -f "$AGE_KEY" ]]; then
+        log_msg "INFO" "Age identity not found at ${AGE_KEY}; copy key.txt and run 'chezmoi apply' to import GPG signing key ${GPG_KEY_ID}"
+    fi
+fi
+
+mkdir -p "$GIT_CONFIG_DIR"
+if gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+    cat >"$GPG_GITCONFIG" <<EOF
+[user]
+    signingkey = ${GPG_KEY_ID}
+
+[commit]
+    gpgsign = true
+
+[tag]
+    forcesignannotated = true
+
+[gpg]
+    program = gpg
+EOF
+    log_msg "INFO" "Enabled Git GPG signing (${GPG_KEY_ID}) at ${GPG_GITCONFIG}"
+else
+    rm -f "$GPG_GITCONFIG"
+    log_msg "INFO" "GPG signing key ${GPG_KEY_ID} not in keyring; Git signing left disabled"
+fi
+{{- end }}

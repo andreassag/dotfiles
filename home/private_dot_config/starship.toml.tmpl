@@ -1,0 +1,172 @@
+{{- if .is_container -}}
+# Pure-ASCII / Nerd-Font-free Starship configuration for Codespaces & Dev Containers
+add_newline = false
+command_timeout = 500
+
+format = """
+${env_var.CODESPACES}\
+${env_var.REMOTE_CONTAINERS}\
+$username\
+$hostname\
+$directory\
+$git_branch\
+$git_status\
+$cmd_duration\
+$status\
+$character"""
+
+[env_var.CODESPACES]
+variable = "CODESPACES"
+format = '[\[[codespace](bold cyan)\] ](dimmed white)'
+disabled = false
+
+[env_var.REMOTE_CONTAINERS]
+variable = "REMOTE_CONTAINERS"
+format = '[\[[container](bold cyan)\] ](dimmed white)'
+disabled = false
+
+[username]
+show_always = false
+format = "[$user](bold green)@"
+
+[hostname]
+ssh_only = true
+format = "[$hostname](bold green):"
+
+[directory]
+truncation_length = 4
+truncate_to_repo = true
+style = "bold blue"
+
+[git_branch]
+symbol = "git:"
+format = "on [$symbol$branch]($style) "
+style = "bold purple"
+
+[git_status]
+format = '([\[$all_status$ahead_behind\]]($style) )'
+style = "bold red"
+ahead = "^"
+behind = "v"
+diverged = "<>"
+modified = "!"
+untracked = "?"
+staged = "+"
+deleted = "x"
+renamed = "r"
+stashed = "$"
+conflicted = "="
+
+[cmd_duration]
+min_time = 2000
+format = "took [$duration](bold yellow) "
+
+[status]
+disabled = false
+symbol = "x "
+format = "[$symbol$status](bold red) "
+
+[character]
+success_symbol = "[>](bold green)"
+error_symbol = "[>](bold red)"
+{{- else -}}
+# Rich Starship configuration for WSL2 & native Debian/Ubuntu desktop (Nerd Font icons)
+add_newline = false
+command_timeout = 500
+
+format = """
+{{- if .is_wsl }}
+[\\[[wsl](bold cyan)\\] ](dimmed white)\
+{{- end }}
+$username\
+$hostname\
+$directory\
+$git_branch\
+$git_status\
+$python\
+$rust\
+$golang\
+$nodejs\
+$direnv\
+$jobs\
+$cmd_duration\
+$status\
+$character"""
+
+[username]
+show_always = false
+format = "[$user](bold green)@"
+
+[hostname]
+ssh_only = true
+format = "[$hostname](bold green):"
+
+[directory]
+truncation_length = 4
+truncate_to_repo = true
+style = "bold blue"
+
+[git_branch]
+symbol = "\uE0A0 "
+format = "on [$symbol$branch]($style) "
+style = "bold purple"
+
+[git_status]
+format = '([\[$all_status$ahead_behind\]]($style) )'
+style = "bold red"
+ahead = "⇡"
+behind = "⇣"
+diverged = "⇕"
+modified = "!"
+untracked = "?"
+staged = "+"
+deleted = "✘"
+renamed = "»"
+stashed = "$"
+conflicted = "="
+
+[python]
+symbol = "\uE73C "
+format = "via [${symbol}${pyenv_prefix}(${version} )(\\($virtualenv\\) )]($style)"
+style = "yellow bold"
+
+[rust]
+symbol = "\uE7A8 "
+format = "via [$symbol($version )]($style)"
+style = "bold red"
+
+[golang]
+symbol = "\uE627 "
+format = "via [$symbol($version )]($style)"
+style = "bold cyan"
+
+[nodejs]
+symbol = "\uE718 "
+format = "via [$symbol($version )]($style)"
+style = "bold green"
+
+[direnv]
+disabled = false
+format = "[$symbol$loaded/$allowed]($style) "
+symbol = "direnv "
+style = "bold orange"
+
+[jobs]
+symbol = "✦"
+threshold = 1
+format = "[$symbol$number]($style) "
+style = "bold blue"
+
+[cmd_duration]
+min_time = 2000
+format = "took [$duration](bold yellow) "
+
+[status]
+disabled = false
+symbol = "✘ "
+format = "[$symbol$status](bold red) "
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
+{{- end }}

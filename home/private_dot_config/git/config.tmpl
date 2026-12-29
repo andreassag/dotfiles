@@ -1,3 +1,13 @@
+{{- if and (not .is_container) (or .git_name .git_email) -}}
+[user]
+{{- if .git_name }}
+    name = {{ .git_name }}
+{{- end }}
+{{- if .git_email }}
+    email = {{ .git_email }}
+{{- end }}
+
+{{ end -}}
 [init]
     defaultBranch = main
 
@@ -5,7 +15,11 @@
     autocrlf = input
     whitespace = fix,-indent-with-non-tab,trailing-space,cr-at-eol
     excludesfile = ~/.config/git/ignore
+    attributesfile = ~/.config/git/attributes
     pager = less -FRX
+{{- if .is_wsl }}
+    protectntfs = true
+{{- end }}
 
 [color]
     ui = auto
@@ -48,6 +62,9 @@
 
 [include]
     path = ~/.config/git/delta.gitconfig
+
+[include]
+    path = ~/.config/git/gpg.gitconfig
 
 [include]
     path = ~/.gitconfig.local

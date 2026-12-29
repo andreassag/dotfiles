@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BIN_DIR="${HOME}/.local/bin"
+CHECK_PATH="${BIN_DIR}:${PATH}"
+
+ensure_shim() {
+    local target_bin="$1"
+    local shim_name="$2"
+    local shim_path="${BIN_DIR}/${shim_name}"
+
+    if PATH="$CHECK_PATH" command -v "$target_bin" >/dev/null 2>&1 && ! PATH="$CHECK_PATH" command -v "$shim_name" >/dev/null 2>&1; then
+        mkdir -p "$BIN_DIR"
+        ln -sfn "$(PATH="$CHECK_PATH" command -v "$target_bin")" "$shim_path"
+        printf '[INFO] Created shim %s -> %s\n' "$shim_path" "$(readlink "$shim_path")"
+    fi
+}
+
+ensure_shim "fdfind" "fd"
+ensure_shim "batcat" "bat"
+
+GIT_CONFIG_DIR="${HOME}/.config/git"
+DELTA_GITCONFIG="${GIT_CONFIG_DIR}/delta.gitconfig"
+mkdir -p "$GIT_CONFIG_DIR"
+
+if PATH="$CHECK_PATH" command -v delta >/dev/null 2>&1; then
+    cat <<'EOF' >"$DELTA_GITCONFIG"
+[core]
+    pager = delta
+
+[interactive]
+    diffFilter = delta --color-only
+
+[delta]
+    navigate = true
+    line-numbers = true
+    dark = true
+EOF
+    printf '[INFO] Configured git-delta integration at %s\n' "$DELTA_GITCONFIG"
+else
+    rm -f "$DELTA_GITCONFIG"
+fi

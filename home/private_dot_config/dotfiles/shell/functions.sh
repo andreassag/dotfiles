@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Shared helper functions for Bash and Zsh
+# Shared helper functions for Bash and Zsh (managed by chezmoi)
 
 # Create a directory and cd into it
 mkcd() {
@@ -49,6 +49,7 @@ ports() {
 }
 
 # Prune local git branches already merged into the current branch
+unalias gclean 2>/dev/null || true
 gclean() {
     if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         printf '%s\n' "gclean: not inside a git repository" >&2
@@ -74,4 +75,57 @@ ta() {
     _session="${1:-main}"
     tmux attach-session -t "$_session" 2>/dev/null || tmux new-session -s "$_session"
     unset _session
+}
+
+# Cross-environment open & clipboard helpers (WSL2 + Linux desktop)
+wslpath_win() {
+    _target="${1:-.}"
+    if command -v wslpath >/dev/null 2>&1; then
+        wslpath -w "$_target"
+    else
+        printf '%s\n' "$_target"
+    fi
+    unset _target
+}
+
+openwin() {
+    _target="${1:-.}"
+    if command -v explorer.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
+        explorer.exe "$(wslpath -w "$_target")"
+    elif command -v cmd.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
+        cmd.exe /c start "" "$(wslpath -w "$_target")"
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$_target" >/dev/null 2>&1
+    else
+        printf '%s\n' "openwin: no opener available (explorer.exe, cmd.exe, or xdg-open)" >&2
+        unset _target
+        return 1
+    fi
+    unset _target
+}
+
+clipboard_copy() {
+    if command -v clip.exe >/dev/null 2>&1; then
+        clip.exe
+    elif command -v wl-copy >/dev/null 2>&1; then
+        wl-copy
+    elif command -v xclip >/dev/null 2>&1; then
+        xclip -selection clipboard
+    else
+        printf '%s\n' "clipboard_copy: no clipboard tool available (clip.exe, wl-copy, or xclip)" >&2
+        return 1
+    fi
+}
+
+clipboard_paste() {
+    if command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Get-Clipboard" | tr -d '\r'
+    elif command -v wl-paste >/dev/null 2>&1; then
+        wl-paste --no-newline
+    elif command -v xclip >/dev/null 2>&1; then
+        xclip -selection clipboard -o
+    else
+        printf '%s\n' "clipboard_paste: no clipboard tool available (powershell.exe, wl-paste, or xclip)" >&2
+        return 1
+    fi
 }

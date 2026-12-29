@@ -1,0 +1,94 @@
+{{- $envOverride := lower (env "DOTFILES_ENV") -}}
+{{- $detectedEnv := "desktop" -}}
+{{- if or (eq $envOverride "container") (eq $envOverride "wsl") (eq $envOverride "desktop") -}}
+    {{- $detectedEnv = $envOverride -}}
+{{- else if or (eq (env "CODESPACES") "true") (eq (env "REMOTE_CONTAINERS") "true") -}}
+    {{- $detectedEnv = "container" -}}
+{{- else if contains "microsoft" (lower (default "" .chezmoi.kernel.osrelease)) -}}
+    {{- $detectedEnv = "wsl" -}}
+{{- end -}}
+
+{{- $isContainer := eq $detectedEnv "container" -}}
+{{- $isWSL := eq $detectedEnv "wsl" -}}
+{{- $isDesktop := eq $detectedEnv "desktop" -}}
+
+{{- $nonInteractiveEnv := lower (env "DOTFILES_NON_INTERACTIVE") -}}
+{{- $nonInteractive := or $isContainer (ne (env "CI") "") (eq $nonInteractiveEnv "1") (eq $nonInteractiveEnv "true") (not stdinIsATTY) -}}
+
+{{- $profile := lower (env "DOTFILES_PROFILE") -}}
+{{- if and (ne $profile "minimal") (ne $profile "standard") (ne $profile "full") -}}
+    {{- if $isContainer -}}
+        {{- $profile = "standard" -}}
+    {{- else -}}
+        {{- $profile = "full" -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $installPackages := ne $profile "minimal" -}}
+{{- $pkgOverride := lower (env "DOTFILES_INSTALL_PACKAGES") -}}
+{{- if eq $pkgOverride "false" -}}
+    {{- $installPackages = false -}}
+{{- else if eq $pkgOverride "true" -}}
+    {{- $installPackages = true -}}
+{{- end -}}
+
+{{- $installBinaries := ne $profile "minimal" -}}
+{{- $binOverride := lower (env "DOTFILES_INSTALL_BINARIES") -}}
+{{- if eq $binOverride "false" -}}
+    {{- $installBinaries = false -}}
+{{- else if eq $binOverride "true" -}}
+    {{- $installBinaries = true -}}
+{{- end -}}
+
+{{- $installSnaps := and $isDesktop (eq $profile "full") -}}
+{{- $snapOverride := lower (env "DOTFILES_INSTALL_SNAPS") -}}
+{{- if eq $snapOverride "false" -}}
+    {{- $installSnaps = false -}}
+{{- else if eq $snapOverride "true" -}}
+    {{- $installSnaps = true -}}
+{{- end -}}
+
+{{- $upgradeOverride := lower (env "DOTFILES_UPGRADE_BINARIES") -}}
+{{- $upgradeBinaries := or (eq $upgradeOverride "1") (eq $upgradeOverride "true") -}}
+
+{{- $logFile := env "DOTFILES_LOG_FILE" -}}
+{{- if eq $logFile "" -}}
+    {{- $logFile = joinPath .chezmoi.homeDir ".dotfiles-install.log" -}}
+{{- end -}}
+
+{{- $gitName := "" -}}
+{{- $gitEmail := "" -}}
+{{- if and (not $isContainer) (not $nonInteractive) -}}
+    {{- $gitName = promptStringOnce . "git_name" "Git user.name" "andreassag" -}}
+    {{- $gitEmail = promptStringOnce . "git_email" "Git user.email" "30706568+andreassag@users.noreply.github.com" -}}
+{{- else -}}
+    {{- if hasKey . "git_name" -}}
+        {{- $gitName = printf "%v" (index . "git_name") -}}
+    {{- end -}}
+    {{- if hasKey . "git_email" -}}
+        {{- $gitEmail = printf "%v" (index . "git_email") -}}
+    {{- end -}}
+{{- end -}}
+
+umask = 0o022
+encryption = "age"
+
+[age]
+    identity = {{ joinPath .chezmoi.homeDir ".config/chezmoi/key.txt" | quote }}
+    recipient = "age1pq1arege392q7egzxm4qpj7ker2t6ckne35nn9nk9dl3vh0t53jhujuf6k33l78gt56ssmc43ggux9fvpfeqes9k3u8vv0reudxzepxznctny9ahnmxkyyvdwj2ru6c30qyvdm6kf3ctp8wtakzjes2yxecek4szcpm6c33yhq9vksed5rgkwf59nqrjzradzfn04g5tgpqtlfxyxz27zq4x5d2cvjk3h0nw4qds8u8yghqwqaf8f52dtef3x0e8dqwq3at6kd4gw69cpjjp7qx5hauefa83wqcekwz8c9z5pe93v3rsccqsyaygexycy2swp7ktwsx4gcpvtyhv0pc9kknk8fk8q6yawhkknytv3j3jkgmjmft3skpqwk0rpdn2mjyl4wkgeyffruyljc6j7zvrec8wwcxjw5ssglf6e3l4wm5ngrrwtsy25959srn7dnsaagh0tu9xync0njtpqaqu5p46mz233v3vg2hr7sqz5tzucfcpm9j00tywvxzhpemgjmpsq9c5snnpf93tvjpyxylr8mjyfsfvwtu2ze40lau4m0mk46mhx6d5cq8pmppd5mvpapevv98ycaka2559dvj0plvcqtl8fdxcerpfjets8djqpmtkt05pt9g7fzxs52styq9rr5x20c92x8kfgzeyx62yvnttuwz3kw32r5dlqfgqu4ls2y5fm0srmrq4vezkuddy4rwlyxz53dm00s0ks0tj4fh2244982qn4mqqtvdrvx05ryjlvt459wrsd3rtz8x5ms93pxka8y8h8xftnux2nzcnvv5qgltuv97zpdn89tv0e5q9vh3ep6uzp39a2mxy5wyhu3wv22d649dcvz549dt7j2nsukchs9yad9xk77wl55k9qync42gkeq36gvkudrrxunegzqmcayucnn5v5f8saj96d6s6u3hjywr5rer93ryyp3nnh4vqc7y2aygz006ep5avvgw93ufy6yhv6lvn9ljj5thgpqqv4fpvmkvc32rkdcygvny7gcrkk4q6zpfqcdf5zxg89sl5uv7srp68tdctxtueqg5dfpegxjjpgvqxaq4wxs5jmaepxwchvcsrn3unasstpa0dy0npd8av3fmcqnc8xvnwntm02f88xtknsv3fprjn49sexknrr9chdvk9agqajfv4kvy8wql89vqtsnstkc58dzja8hspflej5eyju6rz9m24cpp28tpqwcz0g94k0r37k3j5fsek7m5p0xsvr3539z72kn7wyv8pe69ft9ts6ppksc2z6ekl6rvvaq6ww4vva6gn2fhl73uyncn46lgxthv3z2deymyqyr9j4fjxl3mg8mfcm3hkcewl35t4gz5wnfz02dmqc7fad30v6g0u8vn4wn2nnk39pt82u4vjkgmw57rx22h4w4w5vuezat3hptymm4veq5shhm3fdutajpg6fs0pqp6q6ek0082ttyhs7k5s54k9kptl06uqx7ecwymmfvqh6gpy4326e48knyzjc97djv9gs3t6hqg3y9mz7y9twrw2ad5qepz9h4h05w3z5agh3dudy0wrq6q0qwrhr63fkxsjeeweqrykdnj7l58tn2g0cxrx4hz624c4gaukt2s7quq40skcsr083gtv5nll6sj330ngmz7hdzszsrxhgamxvyy6j2jp3xqqaxz2p3crlqgge42ve0gra2xwm5vpg5gtg28hwqn4e8kff0pw7vyvy92pv35ue3evp52e2m48z5pe25ncw9643mtwesz0vw0zr93kjlnhpq5qywyc8j69jyhdvam4pjj65cg9yj9kwyck0nl4rkkdnxpr9v8g0pawqzy6jkwggema6a7wjzjzev3uxsqcumlcmhr2ke24znyfansx4pm54x2fvqs2w6j57cecu3y5l7ntqrhllkl0sh20292dcsv0w4j"
+
+[data]
+    gpg_key_id = "377CC066EF008466"
+    env = {{ $detectedEnv | quote }}
+    is_container = {{ $isContainer }}
+    is_wsl = {{ $isWSL }}
+    is_desktop = {{ $isDesktop }}
+    profile = {{ $profile | quote }}
+    install_packages = {{ $installPackages }}
+    install_binaries = {{ $installBinaries }}
+    install_snaps = {{ $installSnaps }}
+    upgrade_binaries = {{ $upgradeBinaries }}
+    non_interactive = {{ $nonInteractive }}
+    log_file = {{ $logFile | quote }}
+    git_name = {{ $gitName | quote }}
+    git_email = {{ $gitEmail | quote }}

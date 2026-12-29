@@ -1,14 +1,25 @@
-#!/usr/bin/env bash
+#!/bin/sh
+set -eu
 
-set -euo pipefail
+DEFAULT_REPO_URL="https://github.com/andreassag/dotfiles.git"
 
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_URL="${DOTFILES_REPO:-$DEFAULT_REPO_URL}"
+BRANCH="${DOTFILES_BRANCH:-}"
+TARGET_DIR="${DOTFILES_SOURCE_DIR:-}"
+FORCE_REMOTE=false
 
-PROFILE="standard"
-INSTALL_PACKAGES=true
-INSTALL_BINARIES=true
+PROFILE=""
+INSTALL_PACKAGES=""
+INSTALL_BINARIES=""
+INSTALL_SNAPS=""
+NON_INTERACTIVE=""
+UPGRADE_BINARIES=""
 DRY_RUN=false
 LOG_FILE="${HOME}/.dotfiles-install.log"
+
+LOCAL_REPO_DIR=""
+CHEZMOI_BIN=""
+_DRY_TMPDIR=""
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -17,21 +28,20 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 log_write() {
-    local level="$1"
-    local color="$2"
-    local msg="$3"
-    local ts
-    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    _level="$1"
+    _color="$2"
+    _msg="$3"
+    _ts="$(date '+%Y-%m-%d %H:%M:%S')"
 
-    if [[ "$level" == "ERROR" || "$level" == "WARN" ]]; then
-        printf '%b[%s]%b %s\n' "$color" "$level" "$NC" "$msg" >&2
+    if [ "$_level" = "ERROR" ] || [ "$_level" = "WARN" ]; then
+        printf '%b[%s]%b %s\n' "$_color" "$_level" "$NC" "$_msg" >&2
     else
-        printf '%b[%s]%b %s\n' "$color" "$level" "$NC" "$msg"
+        printf '%b[%s]%b %s\n' "$_color" "$_level" "$NC" "$_msg"
     fi
 
-    if [[ "$DRY_RUN" != "true" ]]; then
-        mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
-        printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+    if [ "$DRY_RUN" != "true" ]; then
+        mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || true
+        printf '[%s] [%s] %s\n' "$_ts" "$_level" "$_msg" >>"$LOG_FILE" 2>/dev/null || true
     fi
 }
 
@@ -42,29 +52,45 @@ log_dry() { log_write "DRY-RUN" "$BLUE" "$1"; }
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [OPTIONS]
+Usage: install.sh [OPTIONS]
 
-Install dotfiles non-destructively for Codespaces, devcontainers, and Linux shells.
+Install and apply Debian/Ubuntu dotfiles via chezmoi for Codespaces,
+Dev Containers, WSL2, and native desktop machines.
+
+Works both from a local clone (./install.sh) and remotely:
+  sh -c "\$(curl -fsLS https://raw.githubusercontent.com/andreassag/dotfiles/main/install.sh)" -- [OPTIONS]
 
 Options:
-  --profile <name>   Installation profile: minimal, standard (default), full
-  --minimal          Shortcut for --profile minimal (configs & symlinks only)
-  --no-packages      Skip OS package manager installation
-  --no-binaries      Skip prebuilt GitHub Release binary installation
-  --dry-run          Preview actions without modifying any files
-  --log-file <path>  Write install log to <path> (default: ~/.dotfiles-install.log)
-  -h, --help         Show this help message
+  --profile <name>     Profile override: minimal, standard, or full
+                       (default: standard in containers, full on WSL2/desktop)
+  --minimal            Shortcut for --profile minimal (configs only, no installs)
+  --no-packages        Skip apt package installation
+  --no-binaries        Skip GitHub Release binary fallbacks and uv installation
+  --no-snaps           Skip desktop snap installation
+  --non-interactive    Run headlessly without interactive prompts
+  --headless           Alias for --non-interactive
+  --upgrade            Upgrade binaries already managed inside ~/.local/bin
+  --repo <url>         Git repo URL for remote bootstrap (default: andreassag/dotfiles)
+  --branch <ref>       Branch or tag to checkout during remote bootstrap
+  --dir <path>         Target source directory for remote bootstrap (default: ~/.local/share/chezmoi)
+  --dry-run            Preview planned actions without modifying \$HOME
+  --log-file <path>    Write install log to <path> (default: ~/.dotfiles-install.log)
+  -h, --help           Show this help message
 EOF
 }
 
+require_arg() {
+    if [ "$2" -lt 2 ]; then
+        log_error "Missing value for $1"
+        exit 1
+    fi
+}
+
 parse_args() {
-    while [[ $# -gt 0 ]]; do
+    while [ "$#" -gt 0 ]; do
         case "$1" in
             --profile)
-                [[ $# -ge 2 ]] || {
-                    log_error "Missing value for --profile"
-                    exit 1
-                }
+                require_arg "$1" "$#"
                 PROFILE="$2"
                 shift 2
                 ;;
@@ -73,22 +99,47 @@ parse_args() {
                 shift
                 ;;
             --no-packages)
-                INSTALL_PACKAGES=false
+                INSTALL_PACKAGES="false"
                 shift
                 ;;
             --no-binaries)
-                INSTALL_BINARIES=false
+                INSTALL_BINARIES="false"
                 shift
+                ;;
+            --no-snaps)
+                INSTALL_SNAPS="false"
+                shift
+                ;;
+            --non-interactive | --headless)
+                NON_INTERACTIVE="true"
+                shift
+                ;;
+            --upgrade)
+                UPGRADE_BINARIES="true"
+                shift
+                ;;
+            --repo)
+                require_arg "$1" "$#"
+                REPO_URL="$2"
+                FORCE_REMOTE=true
+                shift 2
+                ;;
+            --branch)
+                require_arg "$1" "$#"
+                BRANCH="$2"
+                shift 2
+                ;;
+            --dir)
+                require_arg "$1" "$#"
+                TARGET_DIR="$2"
+                shift 2
                 ;;
             --dry-run)
                 DRY_RUN=true
                 shift
                 ;;
             --log-file)
-                [[ $# -ge 2 ]] || {
-                    log_error "Missing value for --log-file"
-                    exit 1
-                }
+                require_arg "$1" "$#"
                 LOG_FILE="$2"
                 shift 2
                 ;;
@@ -104,474 +155,243 @@ parse_args() {
         esac
     done
 
-    case "$PROFILE" in
-        minimal)
-            INSTALL_PACKAGES=false
-            INSTALL_BINARIES=false
-            ;;
-        standard | full) ;;
-        *)
-            log_error "Invalid profile '$PROFILE'. Expected: minimal, standard, or full."
-            exit 1
-            ;;
-    esac
+    if [ -n "$PROFILE" ]; then
+        case "$PROFILE" in
+            minimal | standard | full) ;;
+            *)
+                log_error "Invalid profile '$PROFILE'. Expected: minimal, standard, or full."
+                exit 1
+                ;;
+        esac
+    fi
 }
 
-run_step() {
-    local step_name="$1"
-    shift
-    local start_sec=$SECONDS
-    "$@"
-    local elapsed=$((SECONDS - start_sec))
-    log_info "Completed ${step_name} in ${elapsed}s"
+export_overrides() {
+    [ -n "$PROFILE" ] && export DOTFILES_PROFILE="$PROFILE"
+    [ -n "$INSTALL_PACKAGES" ] && export DOTFILES_INSTALL_PACKAGES="$INSTALL_PACKAGES"
+    [ -n "$INSTALL_BINARIES" ] && export DOTFILES_INSTALL_BINARIES="$INSTALL_BINARIES"
+    [ -n "$INSTALL_SNAPS" ] && export DOTFILES_INSTALL_SNAPS="$INSTALL_SNAPS"
+    [ -n "$NON_INTERACTIVE" ] && export DOTFILES_NON_INTERACTIVE="$NON_INTERACTIVE"
+    [ -n "$UPGRADE_BINARIES" ] && export DOTFILES_UPGRADE_BINARIES="$UPGRADE_BINARIES"
+    export DOTFILES_LOG_FILE="$LOG_FILE"
 }
 
-can_escalate() {
-    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+detect_local_repo() {
+    LOCAL_REPO_DIR=""
+    if [ "$FORCE_REMOTE" = "true" ]; then
         return 0
     fi
-    if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    if [ -n "${0:-}" ] && [ -f "$0" ]; then
+        _script_dir="$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)"
+        if [ -f "${_script_dir}/.chezmoiroot" ]; then
+            LOCAL_REPO_DIR="$_script_dir"
+        fi
+    fi
+}
+
+is_headless() {
+    if [ "${DOTFILES_NON_INTERACTIVE:-}" = "true" ] || [ "${DOTFILES_NON_INTERACTIVE:-}" = "1" ]; then
+        return 0
+    fi
+    if [ "${CODESPACES:-}" = "true" ] || [ "${REMOTE_CONTAINERS:-}" = "true" ] || [ -n "${CI:-}" ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
         return 0
     fi
     return 1
 }
 
-run_privileged() {
-    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-        "$@"
+ensure_downloader() {
+    if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! command -v apt-get >/dev/null 2>&1; then
+        log_error "Neither curl nor wget is installed, and apt-get is unavailable."
+        exit 1
+    fi
+
+    if [ "$(id -u)" -eq 0 ]; then
+        log_info "Installing curl and ca-certificates via apt-get"
+        env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-        sudo -n "$@"
+        log_info "Installing curl and ca-certificates via apt-get"
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates
+    elif command -v sudo >/dev/null 2>&1 && ! is_headless; then
+        log_info "Installing curl and ca-certificates via apt-get"
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates
     else
-        return 1
+        log_error "Neither curl nor wget is installed, and privilege escalation is unavailable."
+        exit 1
     fi
 }
 
-detect_package_manager() {
-    if command -v apt-get >/dev/null 2>&1; then
-        printf '%s\n' "apt"
-    elif command -v dnf >/dev/null 2>&1; then
-        printf '%s\n' "dnf"
-    elif command -v yum >/dev/null 2>&1; then
-        printf '%s\n' "yum"
-    elif command -v zypper >/dev/null 2>&1; then
-        printf '%s\n' "zypper"
-    elif command -v apk >/dev/null 2>&1; then
-        printf '%s\n' "apk"
-    elif command -v pacman >/dev/null 2>&1; then
-        printf '%s\n' "pacman"
+download_stdout() {
+    _url="$1"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsLS "$_url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO- "$_url"
     else
-        printf '%s\n' "unknown"
+        log_error "No download tool available (curl or wget)."
+        exit 1
     fi
 }
 
-is_package_installed() {
-    local pkg_manager="$1"
-    local pkg="$2"
+find_chezmoi() {
+    CHEZMOI_BIN=""
+    if command -v chezmoi >/dev/null 2>&1; then
+        CHEZMOI_BIN="$(command -v chezmoi)"
+        return 0
+    fi
+    if [ -x "${HOME}/.local/bin/chezmoi" ]; then
+        CHEZMOI_BIN="${HOME}/.local/bin/chezmoi"
+        return 0
+    fi
+    return 1
+}
 
-    case "$pkg_manager" in
-        apt)
-            dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"
-            ;;
-        dnf | yum | zypper)
-            rpm -q "$pkg" >/dev/null 2>&1 || rpm -q --whatprovides "$pkg" >/dev/null 2>&1
-            ;;
-        apk)
-            apk info -e "$pkg" >/dev/null 2>&1
-            ;;
-        pacman)
-            pacman -Q "$pkg" >/dev/null 2>&1
-            ;;
+prepend_local_bin_path() {
+    case ":${PATH}:" in
+        *":${HOME}/.local/bin:"*) ;;
         *)
-            return 1
+            PATH="${HOME}/.local/bin:${PATH}"
+            export PATH
             ;;
     esac
 }
 
-get_profile_packages() {
-    local pkg_manager="$1"
-    local -a packages=(
-        "git"
-        "curl"
-        "wget"
-        "htop"
-        "tree"
-        "jq"
-        "unzip"
-        "tmux"
-        "ripgrep"
-        "bat"
-        "fzf"
-        "direnv"
-        "bash-completion"
-    )
-
-    case "$pkg_manager" in
-        apt | dnf | yum)
-            packages+=("fd-find")
-            ;;
-        zypper | apk | pacman)
-            packages+=("fd")
-            ;;
-    esac
-
-    if [[ "$PROFILE" == "full" ]]; then
-        case "$pkg_manager" in
-            apt)
-                packages+=("build-essential" "vim" "neovim")
-                ;;
-            dnf | yum | zypper)
-                packages+=("gcc" "gcc-c++" "make" "vim-enhanced" "neovim")
-                ;;
-            apk)
-                packages+=("build-base" "vim" "neovim")
-                ;;
-            pacman)
-                packages+=("base-devel" "vim" "neovim")
-                ;;
-        esac
+ensure_chezmoi() {
+    if find_chezmoi; then
+        prepend_local_bin_path
+        return 0
     fi
 
-    printf '%s\n' "${packages[@]}"
+    ensure_downloader
+    _bin_dir="${HOME}/.local/bin"
+    log_info "Installing chezmoi into ${_bin_dir}"
+    mkdir -p "$_bin_dir"
+    download_stdout "https://get.chezmoi.io" | sh -s -- -b "$_bin_dir" >/dev/null
+    CHEZMOI_BIN="${_bin_dir}/chezmoi"
+    prepend_local_bin_path
+
+    if [ ! -x "$CHEZMOI_BIN" ]; then
+        log_error "Failed to install chezmoi into ${_bin_dir}."
+        exit 1
+    fi
 }
 
-install_single_package() {
-    local pkg_manager="$1"
-    local pkg="$2"
-
-    case "$pkg_manager" in
-        apt)
-            run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-                -o Dpkg::Options::=--force-confdef \
-                -o Dpkg::Options::=--force-confold \
-                "$pkg"
-            ;;
-        dnf)
-            run_privileged dnf install -y -q "$pkg"
-            ;;
-        yum)
-            run_privileged yum install -y -q "$pkg"
-            ;;
-        zypper)
-            run_privileged zypper --non-interactive install -y "$pkg"
-            ;;
-        apk)
-            run_privileged apk add --no-cache "$pkg"
-            ;;
-        pacman)
-            run_privileged pacman -S --noconfirm --needed "$pkg"
-            ;;
-    esac
+cleanup_dry_tmpdir() {
+    if [ -n "${_DRY_TMPDIR:-}" ] && [ -d "$_DRY_TMPDIR" ]; then
+        rm -rf "$_DRY_TMPDIR"
+    fi
 }
 
-install_os_packages() {
-    if [[ "$INSTALL_PACKAGES" != "true" ]]; then
-        log_info "Skipping OS package installation"
-        return 0
-    fi
+run_dry() {
+    export DOTFILES_NON_INTERACTIVE="true"
 
-    local pkg_manager
-    pkg_manager="$(detect_package_manager)"
-    if [[ "$pkg_manager" == "unknown" ]]; then
-        log_warn "Could not detect a supported package manager; skipping OS packages"
-        return 0
-    fi
-
-    local -a desired=()
-    local -a missing=()
-    local pkg
-    while IFS= read -r pkg; do
-        [[ -n "$pkg" ]] && desired+=("$pkg")
-    done < <(get_profile_packages "$pkg_manager")
-
-    for pkg in "${desired[@]}"; do
-        if ! is_package_installed "$pkg_manager" "$pkg"; then
-            missing+=("$pkg")
-        fi
-    done
-
-    if [[ ${#missing[@]} -eq 0 ]]; then
-        log_info "All ${#desired[@]} requested ${pkg_manager} packages are already installed; skipping package manager update"
-        return 0
-    fi
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        log_dry "Would install missing ${pkg_manager} packages: ${missing[*]}"
-        return 0
-    fi
-
-    if ! can_escalate; then
-        log_warn "Root or passwordless sudo unavailable; skipping ${pkg_manager} install of: ${missing[*]}"
-        return 0
-    fi
-
-    log_info "Installing ${#missing[@]} missing packages via ${pkg_manager}: ${missing[*]}"
-
-    case "$pkg_manager" in
-        apt)
-            run_privileged env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-            if ! run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-                -o Dpkg::Options::=--force-confdef \
-                -o Dpkg::Options::=--force-confold \
-                "${missing[@]}"; then
-                log_warn "Batch apt install encountered unavailable packages; retrying individually"
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install apt package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-        dnf)
-            if ! run_privileged dnf install -y -q "${missing[@]}"; then
-                log_warn "Batch dnf install encountered errors; retrying individually"
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install dnf package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-        yum)
-            if ! run_privileged yum install -y -q "${missing[@]}"; then
-                log_warn "Batch yum install encountered errors; retrying individually"
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install yum package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-        zypper)
-            run_privileged zypper --non-interactive refresh -q || true
-            if ! run_privileged zypper --non-interactive install -y "${missing[@]}"; then
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install zypper package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-        apk)
-            run_privileged apk update -q
-            if ! run_privileged apk add --no-cache "${missing[@]}"; then
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install apk package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-        pacman)
-            if ! run_privileged pacman -Sy --noconfirm --needed "${missing[@]}"; then
-                for pkg in "${missing[@]}"; do
-                    install_single_package "$pkg_manager" "$pkg" || log_warn "Could not install pacman package '${pkg}'; continuing"
-                done
-            fi
-            ;;
-    esac
-}
-
-install_modern_binaries() {
-    if [[ "$INSTALL_BINARIES" != "true" ]]; then
-        log_info "Skipping modern CLI binary installation"
-        return 0
-    fi
-
-    local helper="${DOTFILES_DIR}/bin/install-tools.sh"
-    if [[ ! -f "$helper" ]]; then
-        log_warn "Binary installer not found at ${helper}; skipping"
-        return 0
-    fi
-
-    local -a args=(--bin-dir "${HOME}/.local/bin")
-    [[ "$DRY_RUN" == "true" ]] && args+=(--dry-run)
-    bash "$helper" "${args[@]}"
-}
-
-create_symlink() {
-    local src="$1"
-    local dest="$2"
-
-    if [[ ! -e "$src" ]]; then
-        log_warn "Source file missing: ${src}; skipping"
-        return 0
-    fi
-
-    if [[ -L "$dest" ]]; then
-        local current_target
-        current_target="$(readlink "$dest" 2>/dev/null || true)"
-        if [[ "$current_target" == "$src" ]]; then
-            log_info "Symlink already up to date: ${dest} -> ${src}"
-            return 0
-        fi
-    fi
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        if [[ -e "$dest" && ! -L "$dest" ]]; then
-            log_dry "Would back up ${dest} and link ${src} -> ${dest}"
+    if ! find_chezmoi; then
+        log_dry "Would install chezmoi into ${HOME}/.local/bin"
+        if [ -n "$LOCAL_REPO_DIR" ]; then
+            log_dry "Would run: chezmoi init --source=${LOCAL_REPO_DIR} --apply"
         else
-            log_dry "Would link ${src} -> ${dest}"
+            log_dry "Would run: chezmoi init --apply ${REPO_URL}${BRANCH:+ (branch=${BRANCH})}${TARGET_DIR:+ (dir=${TARGET_DIR})}"
         fi
+        log_dry "Profile override: ${DOTFILES_PROFILE:-auto}"
+        log_dry "No files in ${HOME} were modified."
         return 0
     fi
 
-    mkdir -p "$(dirname "$dest")"
-    if [[ -L "$dest" ]]; then
-        rm -f "$dest"
-    elif [[ -e "$dest" ]]; then
-        local backup="${dest}.backup"
-        if [[ -e "$backup" ]]; then
-            backup="${dest}.backup.$(date +%Y%m%d%H%M%S)"
-        fi
-        log_warn "Backing up existing ${dest} to ${backup}"
-        mv "$dest" "$backup"
-    fi
+    prepend_local_bin_path
+    _DRY_TMPDIR="$(mktemp -d)"
+    trap cleanup_dry_tmpdir EXIT
 
-    ln -s "$src" "$dest"
-    log_info "Linked ${src} -> ${dest}"
-}
+    _cfg="${_DRY_TMPDIR}/chezmoi.toml"
+    _state="${_DRY_TMPDIR}/chezmoistate.boltdb"
+    _cache="${_DRY_TMPDIR}/cache"
 
-setup_shims() {
-    local bin_dir="${HOME}/.local/bin"
-    local check_path="${bin_dir}:${PATH}"
-
-    if PATH="$check_path" command -v fdfind >/dev/null 2>&1 && ! PATH="$check_path" command -v fd >/dev/null 2>&1; then
-        create_symlink "$(PATH="$check_path" command -v fdfind)" "${bin_dir}/fd"
-    fi
-
-    if PATH="$check_path" command -v batcat >/dev/null 2>&1 && ! PATH="$check_path" command -v bat >/dev/null 2>&1; then
-        create_symlink "$(PATH="$check_path" command -v batcat)" "${bin_dir}/bat"
-    fi
-}
-
-setup_configs() {
-    create_symlink "${DOTFILES_DIR}/config/inputrc" "${HOME}/.inputrc"
-    create_symlink "${DOTFILES_DIR}/config/tmux.conf" "${HOME}/.tmux.conf"
-    create_symlink "${DOTFILES_DIR}/config/vimrc" "${HOME}/.vimrc"
-    create_symlink "${DOTFILES_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
-    create_symlink "${DOTFILES_DIR}/config/ripgreprc" "${HOME}/.config/ripgrep/ripgreprc"
-}
-
-ensure_rc_block() {
-    local rc_file="$1"
-    local target_file="$2"
-    local start_marker="# >>> dotfiles >>>"
-    local end_marker="# <<< dotfiles <<<"
-
-    local block
-    block=$(
-        cat <<EOF
-${start_marker}
-export DOTFILES_DIR="${DOTFILES_DIR}"
-[ -f "${target_file}" ] && . "${target_file}"
-${end_marker}
-EOF
-    )
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        log_dry "Would ensure dotfiles source block in ${rc_file} -> ${target_file}"
-        return 0
-    fi
-
-    mkdir -p "$(dirname "$rc_file")"
-    touch "$rc_file"
-
-    if grep -Fq "$start_marker" "$rc_file" && grep -Fq "$end_marker" "$rc_file"; then
-        local existing_block
-        existing_block="$(sed -n "/^${start_marker}\$/,/^${end_marker}\$/p" "$rc_file")"
-        if [[ "$existing_block" == "$block" ]]; then
-            log_info "Shell block already up to date in ${rc_file}"
-            return 0
-        fi
-
-        local tmpfile line
-        local in_block=false
-        tmpfile="$(mktemp)"
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ "$line" == "$start_marker" ]]; then
-                printf '%s\n' "$block"
-                in_block=true
-                continue
-            fi
-            if [[ "$in_block" == "true" ]]; then
-                [[ "$line" == "$end_marker" ]] && in_block=false
-                continue
-            fi
-            printf '%s\n' "$line"
-        done <"$rc_file" >"$tmpfile"
-        mv "$tmpfile" "$rc_file"
-        log_info "Updated dotfiles source block in ${rc_file}"
+    if [ -n "$LOCAL_REPO_DIR" ]; then
+        _source_dir="$LOCAL_REPO_DIR"
+        log_dry "Initializing isolated chezmoi preview from ${_source_dir}"
+        "$CHEZMOI_BIN" init \
+            --config "$_cfg" \
+            --persistent-state "$_state" \
+            --cache "$_cache" \
+            --source "$_source_dir"
     else
-        if [[ -s "$rc_file" ]]; then
-            printf '\n%s\n' "$block" >>"$rc_file"
-        else
-            printf '%s\n' "$block" >>"$rc_file"
+        _source_dir="${_DRY_TMPDIR}/source"
+        log_dry "Initializing isolated chezmoi preview from ${REPO_URL}${BRANCH:+ (branch=${BRANCH})}"
+        set -- init \
+            --config "$_cfg" \
+            --persistent-state "$_state" \
+            --cache "$_cache" \
+            --source "$_source_dir"
+        if [ -n "$BRANCH" ]; then
+            set -- "$@" --branch "$BRANCH"
         fi
-        log_info "Added dotfiles source block to ${rc_file}"
-    fi
-}
-
-setup_shells() {
-    ensure_rc_block "${HOME}/.bashrc" "${DOTFILES_DIR}/shell/bashrc"
-
-    if command -v zsh >/dev/null 2>&1 || [[ -f "${HOME}/.zshrc" ]]; then
-        ensure_rc_block "${HOME}/.zshrc" "${DOTFILES_DIR}/shell/zshrc"
-    fi
-}
-
-setup_git() {
-    local git_config_dir="${HOME}/.config/git"
-    local dotfiles_gitconfig="${DOTFILES_DIR}/git/gitconfig"
-    local delta_gitconfig="${git_config_dir}/delta.gitconfig"
-
-    create_symlink "${DOTFILES_DIR}/git/gitignore_global" "${git_config_dir}/ignore"
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        log_dry "Would include ${dotfiles_gitconfig} via git config --global include.path"
-        return 0
+        set -- "$@" "$REPO_URL"
+        "$CHEZMOI_BIN" "$@"
     fi
 
-    if ! command -v git >/dev/null 2>&1; then
-        log_warn "git is not installed; skipping git global include setup"
-        return 0
-    fi
-
-    local existing_includes
-    existing_includes="$(git config --global --get-all include.path 2>/dev/null || true)"
-    if printf '%s\n' "$existing_includes" | grep -Fxq "$dotfiles_gitconfig"; then
-        log_info "Git include.path already configured for ${dotfiles_gitconfig}"
-    else
-        git config --global --add include.path "$dotfiles_gitconfig"
-        log_info "Added Git include.path -> ${dotfiles_gitconfig} (preserving existing ~/.gitconfig)"
-    fi
-
-    mkdir -p "$git_config_dir"
-    if PATH="${HOME}/.local/bin:${PATH}" command -v delta >/dev/null 2>&1; then
-        cat <<'EOF' >"$delta_gitconfig"
-[core]
-    pager = delta
-
-[interactive]
-    diffFilter = delta --color-only
-
-[delta]
-    navigate = true
-    line-numbers = true
-    dark = true
-EOF
-        log_info "Configured git-delta integration at ${delta_gitconfig}"
-    else
-        rm -f "$delta_gitconfig"
-    fi
+    log_dry "Previewing chezmoi apply changes (no files in ${HOME} will be modified):"
+    "$CHEZMOI_BIN" apply --dry-run --verbose --force \
+        --config "$_cfg" \
+        --persistent-state "$_state" \
+        --cache "$_cache" \
+        --source "$_source_dir"
+    log_dry "Dry run complete; ${HOME} was left untouched."
 }
 
 main() {
     parse_args "$@"
+    export_overrides
+    detect_local_repo
 
-    log_info "Starting dotfiles installation (profile=${PROFILE}, dry_run=${DRY_RUN})"
-
-    run_step "OS packages" install_os_packages
-    run_step "modern binaries" install_modern_binaries
-    run_step "distro shims" setup_shims
-    run_step "tool configs" setup_configs
-    run_step "shell integration" setup_shells
-    run_step "git integration" setup_git
-
-    log_info "Dotfiles installation complete!"
-    if [[ "$DRY_RUN" != "true" ]]; then
-        log_info "Install log written to ${LOG_FILE}"
-        log_info "Restart your shell or run: source ~/.bashrc (or ~/.zshrc)"
+    if [ "$DRY_RUN" = "true" ]; then
+        run_dry
+        return 0
     fi
+
+    _start_sec="$(date +%s)"
+    if [ -n "$LOCAL_REPO_DIR" ]; then
+        log_info "Starting dotfiles bootstrap via chezmoi (source=${LOCAL_REPO_DIR}, profile=${DOTFILES_PROFILE:-auto})"
+    else
+        log_info "Starting remote dotfiles bootstrap via chezmoi (repo=${REPO_URL}${BRANCH:+, branch=${BRANCH}}, profile=${DOTFILES_PROFILE:-auto})"
+    fi
+
+    ensure_chezmoi
+    _version="$("$CHEZMOI_BIN" --version 2>/dev/null | head -n 1 || true)"
+    log_info "Using chezmoi: ${CHEZMOI_BIN} (${_version})"
+
+    if [ -n "$LOCAL_REPO_DIR" ]; then
+        set -- init --source "$LOCAL_REPO_DIR" --apply
+    else
+        set -- init --apply
+        if [ -n "$TARGET_DIR" ]; then
+            set -- "$@" --source "$TARGET_DIR"
+        fi
+        if [ -n "$BRANCH" ]; then
+            set -- "$@" --branch "$BRANCH"
+        fi
+    fi
+
+    if is_headless; then
+        set -- "$@" --force
+    fi
+
+    if [ -z "$LOCAL_REPO_DIR" ]; then
+        set -- "$@" "$REPO_URL"
+    fi
+
+    "$CHEZMOI_BIN" "$@"
+
+    _elapsed=$(($(date +%s) - _start_sec))
+    log_info "Completed chezmoi bootstrap in ${_elapsed}s"
+    log_info "Install log written to ${LOG_FILE}"
+    log_info "Restart your shell or run: source ~/.bashrc (or ~/.zshrc)"
 }
 
 main "$@"
