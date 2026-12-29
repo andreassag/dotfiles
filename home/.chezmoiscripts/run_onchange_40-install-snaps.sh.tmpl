@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+{{- if or (ne .profile "full") (not .is_desktop) (not .install_snaps) }}
+log_msg "INFO" "Skipping snap installation (profile={{ .profile }}, env={{ .env }}, install_snaps={{ .install_snaps }})"
+exit 0
+{{- else }}
+if ! command -v snap >/dev/null 2>&1; then
+    log_msg "WARN" "snap command not found; skipping snap packages"
+    exit 0
+fi
+
+if ! snap list >/dev/null 2>&1; then
+    log_msg "WARN" "snapd is unavailable or unreachable; skipping snap packages"
+    exit 0
+fi
+
+SUDO_CMD=()
+prepare_privilege() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        SUDO_CMD=()
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        return 1
+    fi
+    if sudo -n true 2>/dev/null; then
+        SUDO_CMD=(sudo -n)
+        return 0
+    fi
+    {{- if and (not .non_interactive) (not .is_container) }}
+    if [[ -t 0 && -z "${CI:-}" ]]; then
+        log_msg "INFO" "Requesting sudo credentials for snap package installation..."
+        if sudo -v; then
+            SUDO_CMD=(sudo)
+            return 0
+        fi
+    fi
+    {{- end }}
+    return 1
+}
+
+SNAP_SPECS=(
+{{- range .snaps.dev }}
+    {{ printf "%s:%t" .name .classic | quote }}
+{{- end }}
+)
+
+missing_specs=()
+for spec in "${SNAP_SPECS[@]}"; do
+    name="${spec%%:*}"
+    if ! snap list "$name" >/dev/null 2>&1; then
+        missing_specs+=("$spec")
+    fi
+done
+
+if [[ ${#missing_specs[@]} -gt 0 ]]; then
+    if ! prepare_privilege; then
+        log_msg "WARN" "Privilege escalation unavailable; skipping snap install of: ${missing_specs[*]}"
+        exit 0
+    fi
+
+    for spec in "${missing_specs[@]}"; do
+        name="${spec%%:*}"
+        classic="${spec##*:}"
+        if [[ "$classic" == "true" ]]; then
+            log_msg "INFO" "Installing snap '${name}' (--classic)"
+            "${SUDO_CMD[@]}" snap install "$name" --classic || log_msg "WARN" "Could not install snap '${name}'; continuing"
+        else
+            log_msg "INFO" "Installing snap '${name}'"
+            "${SUDO_CMD[@]}" snap install "$name" || log_msg "WARN" "Could not install snap '${name}'; continuing"
+        fi
+    done
+else
+    log_msg "INFO" "All ${#SNAP_SPECS[@]} dev snaps are already installed"
+fi
+
+# Ensure docker group membership when docker snap is installed
+target_user="${USER:-$(id -un)}"
+user_groups=" $(id -nG "$target_user" 2>/dev/null || true) "
+if snap list docker >/dev/null 2>&1 && [[ "$user_groups" != *" docker "* ]]; then
+    if prepare_privilege; then
+        if ! getent group docker >/dev/null 2>&1; then
+            log_msg "INFO" "Creating system group 'docker'"
+            "${SUDO_CMD[@]}" addgroup --system docker >/dev/null 2>&1 || "${SUDO_CMD[@]}" groupadd --system docker >/dev/null 2>&1 || true
+        fi
+        log_msg "INFO" "Adding user '${target_user}' to group 'docker' (re-login required)"
+        "${SUDO_CMD[@]}" usermod -aG docker "$target_user" || log_msg "WARN" "Could not add '${target_user}' to group 'docker'"
+        log_msg "INFO" "Restarting docker snap so /var/run/docker.sock picks up the 'docker' group"
+        "${SUDO_CMD[@]}" snap restart docker >/dev/null 2>&1 || log_msg "WARN" "Could not restart docker snap; run 'sudo snap restart docker' manually"
+    else
+        log_msg "WARN" "Privilege escalation unavailable; run 'sudo usermod -aG docker ${target_user}' manually if desired"
+    fi
+fi
+{{- end }}

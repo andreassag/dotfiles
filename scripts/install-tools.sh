@@ -4,6 +4,7 @@ set -euo pipefail
 
 BIN_DIR="${HOME}/.local/bin"
 DRY_RUN=false
+UPGRADE=false
 TOOLS=()
 
 log_info() { printf '[INFO] %s\n' "$1"; }
@@ -13,10 +14,13 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [TOOL...]
 
-Install modern CLI binaries from GitHub Releases into ~/.local/bin.
+Install or upgrade modern CLI binaries from GitHub Releases into ~/.local/bin
+on Debian/Ubuntu Linux (x86_64/aarch64).
 
 Options:
   --bin-dir <dir>   Target binary directory (default: ~/.local/bin)
+  --upgrade         Upgrade binaries already managed inside --bin-dir (never
+                    shadows system /usr/bin apt packages)
   --dry-run         Print planned actions without downloading or writing files
   -h, --help        Show this help message
 
@@ -35,6 +39,10 @@ while [[ $# -gt 0 ]]; do
             }
             BIN_DIR="$2"
             shift 2
+            ;;
+        --upgrade)
+            UPGRADE=true
+            shift
             ;;
         --dry-run)
             DRY_RUN=true
@@ -82,11 +90,35 @@ detect_arch() {
 }
 
 detect_libc() {
-    if [[ -f /etc/alpine-release ]] || (ldd --version 2>&1 || true) | grep -qi musl; then
+    if grep -qi musl < <(ldd --version 2>&1 || true); then
         printf '%s\n' "musl"
     else
         printf '%s\n' "gnu"
     fi
+}
+
+is_managed_bin() {
+    local bin_path="$1"
+    local abs_bin_dir
+    if [[ -d "$BIN_DIR" ]]; then
+        abs_bin_dir="$(cd -P "$BIN_DIR" && pwd)"
+    else
+        abs_bin_dir="${BIN_DIR%/}"
+    fi
+    [[ "$bin_path" == "${abs_bin_dir}/"* ]]
+}
+
+should_install_tool() {
+    local bin_name="$1"
+    local resolved
+    resolved="$(command -v "$bin_name" 2>/dev/null || true)"
+    if [[ -z "$resolved" ]]; then
+        return 0
+    fi
+    if [[ "$UPGRADE" == "true" ]] && is_managed_bin "$resolved"; then
+        return 0
+    fi
+    return 1
 }
 
 github_curl() {
@@ -113,7 +145,12 @@ fetch_release_urls() {
 
 # Check if installed fzf supports --bash / --zsh (>= 0.48.0)
 fzf_needs_install() {
-    if ! command -v fzf >/dev/null 2>&1; then
+    local resolved
+    resolved="$(command -v fzf 2>/dev/null || true)"
+    if [[ -z "$resolved" ]]; then
+        return 0
+    fi
+    if [[ "$UPGRADE" == "true" ]] && is_managed_bin "$resolved"; then
         return 0
     fi
     local ver major minor
@@ -190,7 +227,6 @@ install_from_github() {
 
     local tmpdir
     tmpdir="$(mktemp -d)"
-    # Clean up tmpdir immediately after function finishes
     if ! curl -fsSL --retry 2 --connect-timeout 15 -o "${tmpdir}/archive.tar.gz" "$url"; then
         log_warn "Failed to download ${url}; skipping ${bin_name}"
         rm -rf "$tmpdir"
@@ -236,10 +272,10 @@ main() {
     for tool in "${TOOLS[@]}"; do
         case "$tool" in
             starship)
-                if command -v starship >/dev/null 2>&1; then
-                    log_info "starship already available at $(command -v starship)"
-                else
+                if should_install_tool "starship"; then
                     install_from_github "starship" "starship/starship" "starship" "$arch" "$libc"
+                else
+                    log_info "starship already available at $(command -v starship)"
                 fi
                 ;;
             fzf)
@@ -250,45 +286,49 @@ main() {
                 fi
                 ;;
             zoxide)
-                if command -v zoxide >/dev/null 2>&1; then
-                    log_info "zoxide already available at $(command -v zoxide)"
-                else
+                if should_install_tool "zoxide"; then
                     install_from_github "zoxide" "ajeetdsouza/zoxide" "zoxide" "$arch" "$libc"
+                else
+                    log_info "zoxide already available at $(command -v zoxide)"
                 fi
                 ;;
             delta)
-                if command -v delta >/dev/null 2>&1; then
-                    log_info "delta already available at $(command -v delta)"
-                else
+                if should_install_tool "delta"; then
                     install_from_github "delta" "dandavison/delta" "delta" "$arch" "$libc"
+                else
+                    log_info "delta already available at $(command -v delta)"
                 fi
                 ;;
             eza)
-                if command -v eza >/dev/null 2>&1; then
-                    log_info "eza already available at $(command -v eza)"
-                else
+                if should_install_tool "eza"; then
                     install_from_github "eza" "eza-community/eza" "eza" "$arch" "$libc"
+                else
+                    log_info "eza already available at $(command -v eza)"
                 fi
                 ;;
             bat)
-                if command -v bat >/dev/null 2>&1 || command -v batcat >/dev/null 2>&1; then
-                    log_info "bat already available"
-                else
+                if command -v batcat >/dev/null 2>&1 && ! is_managed_bin "$(command -v bat 2>/dev/null || true)"; then
+                    log_info "bat available via apt (batcat)"
+                elif should_install_tool "bat"; then
                     install_from_github "bat" "sharkdp/bat" "bat" "$arch" "$libc"
+                else
+                    log_info "bat already available at $(command -v bat)"
                 fi
                 ;;
             fd)
-                if command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1; then
-                    log_info "fd already available"
-                else
+                if command -v fdfind >/dev/null 2>&1 && ! is_managed_bin "$(command -v fd 2>/dev/null || true)"; then
+                    log_info "fd available via apt (fdfind)"
+                elif should_install_tool "fd"; then
                     install_from_github "fd" "sharkdp/fd" "fd" "$arch" "$libc"
+                else
+                    log_info "fd already available at $(command -v fd)"
                 fi
                 ;;
             rg)
-                if command -v rg >/dev/null 2>&1; then
-                    log_info "rg already available at $(command -v rg)"
-                else
+                if should_install_tool "rg"; then
                     install_from_github "rg" "BurntSushi/ripgrep" "rg" "$arch" "$libc"
+                else
+                    log_info "rg already available at $(command -v rg)"
                 fi
                 ;;
             *)

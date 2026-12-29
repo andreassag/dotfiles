@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{{- if or (not .is_wsl) (eq .profile "minimal") }}
+exit 0
+{{- else }}
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+WSL_CONF_SRC={{ joinPath .chezmoi.workingTree "scripts/wsl.conf" | quote }}
+if [[ ! -f "$WSL_CONF_SRC" ]]; then
+    log_msg "WARN" "WSL config template missing at ${WSL_CONF_SRC}; skipping"
+    exit 0
+fi
+
+if [[ -f /etc/wsl.conf ]] && cmp -s "$WSL_CONF_SRC" /etc/wsl.conf; then
+    log_msg "INFO" "/etc/wsl.conf is already up to date"
+    exit 0
+fi
+
+SUDO_CMD=()
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    SUDO_CMD=()
+elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    SUDO_CMD=(sudo -n)
+{{- if not .non_interactive }}
+elif command -v sudo >/dev/null 2>&1 && [[ -t 0 && -z "${CI:-}" ]]; then
+    log_msg "INFO" "Requesting sudo credentials to update /etc/wsl.conf..."
+    if sudo -v; then
+        SUDO_CMD=(sudo)
+    else
+        log_msg "WARN" "Privilege escalation failed; skipping /etc/wsl.conf update"
+        exit 0
+    fi
+{{- end }}
+else
+    log_msg "WARN" "Privilege escalation unavailable; skipping /etc/wsl.conf update"
+    exit 0
+fi
+
+log_msg "INFO" "Installing WSL configuration to /etc/wsl.conf"
+"${SUDO_CMD[@]}" cp -f "$WSL_CONF_SRC" /etc/wsl.conf
+log_msg "INFO" "NOTE: Restart WSL from Windows ('wsl.exe --shutdown') for /etc/wsl.conf changes to take effect."
+{{- end }}

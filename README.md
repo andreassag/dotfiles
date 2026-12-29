@@ -1,100 +1,157 @@
 # Dotfiles
 
-Non-destructive, multi-shell, cross-distro dotfiles designed as a default setup for **GitHub Codespaces** and **VS Code Dev Containers**.
+Unified, non-destructive, **Debian/Ubuntu** dotfiles managed by **[chezmoi](https://www.chezmoi.io/)** for:
 
-## Quick Install
+- **Containers** — GitHub Codespaces & VS Code Dev Containers (fast, headless `standard` CLI setup)
+- **WSL2** — Ubuntu on Windows Subsystem for Linux (`full` CLI + `uv`/`node` + Windows interop + `wsl-cleanup` + `/etc/wsl.conf`)
+- **Desktop** — Native Debian/Ubuntu workstations (`full` CLI + `uv`/`node` + dev snap manifest + Wayland/desktop polish)
+
+## Quick Start
+
+### Bootstrap (recommended — works everywhere)
 
 ```bash
-git clone https://github.com/andreassag/dotfiles.git ~/.dotfiles
-cd ~/.dotfiles
+git clone https://github.com/andreassag/dotfiles.git ~/repo/dotfiles
+cd ~/repo/dotfiles
 ./install.sh
 ```
 
-## Installer Flags & Profiles
+`./install.sh` automatically installs `chezmoi` into `~/.local/bin` (if missing), detects the current environment (`container`, `wsl`, or `desktop`), writes `~/.config/chezmoi/chezmoi.toml`, and runs `chezmoi apply`.
+
+Preview changes safely without modifying `$HOME`:
+
+```bash
+./install.sh --dry-run
+```
+
+### Day-to-Day `chezmoi` Workflow
+
+```bash
+chezmoi diff        # Preview pending changes
+chezmoi apply       # Apply dotfiles and re-run changed scripts
+chezmoi update      # Pull latest commits and apply
+chezmoi edit ~/.tmux.conf
+chezmoi status
+```
+
+## Installer Flags
 
 | Flag | Description |
 |------|-------------|
-| `--profile <name>` | `minimal`, `standard` (default), or `full` |
-| `--minimal` | Shortcut for `--profile minimal` (symlinks & shell/git wiring only, zero installs) |
-| `--no-packages` | Skip OS package manager installation |
-| `--no-binaries` | Skip prebuilt GitHub Release binary installation (`~/.local/bin`) |
-| `--dry-run` | Preview every action without modifying any files |
-| `--log-file <path>` | Write timestamped install & step-timing logs (default: `~/.dotfiles-install.log`) |
+| `--profile <name>` | Override profile: `minimal`, `standard`, or `full` (default: `standard` in containers, `full` on WSL2/desktop) |
+| `--minimal` | Shortcut for `--profile minimal` (configs only, no package/binary/snap installs) |
+| `--no-packages` | Skip `apt` package installation |
+| `--no-binaries` | Skip GitHub Release binary fallbacks and `uv` installation |
+| `--no-snaps` | Skip desktop `snap` package installation |
+| `--non-interactive`, `--headless` | Run without prompts (`sudo -v`, Git identity, overwrite prompts) |
+| `--upgrade` | Upgrade binaries already managed inside `~/.local/bin` (never shadows `/usr/bin` `apt` packages) |
+| `--dry-run` | Preview planned changes using an isolated temp state without modifying `$HOME` |
+| `--log-file <path>` | Write timestamped install logs (default: `~/.dotfiles-install.log`) |
 | `-h`, `--help` | Show CLI usage |
 
-### Profiles
+## Environment × Profile Matrix
 
-- **`minimal`**: Symlinks tool configs (`inputrc`, `tmux.conf`, `vimrc`, `starship.toml`, `ripgreprc`), creates `fd`/`bat` shims if `fdfind`/`batcat` exist, wires `~/.bashrc`/`~/.zshrc` via an idempotent `# >>> dotfiles >>>` block, and includes `git/gitconfig` via `git config --global include.path`.
-- **`standard`** *(default)*: Installs essential CLI packages (`git`, `curl`, `wget`, `htop`, `tree`, `jq`, `unzip`, `tmux`, `ripgrep`, `fd`, `bat`, `fzf`, `direnv`, `bash-completion`) skipping any already-installed packages (no unnecessary `apt-get update`), plus installs arch-aware prebuilt binaries (`starship`, `fzf`, `zoxide`, `delta`, `eza`) into `~/.local/bin`.
-- **`full`**: Everything in `standard`, plus compiler toolchain (`build-essential` / `gcc`, `g++`, `make` / `build-base`) and `vim`/`neovim`.
+| Feature | `minimal` (any env) | `container` (`standard` default) | `wsl` (`full` default) | `desktop` (`full` default) |
+|---|:---:|:---:|:---:|:---:|
+| Managed dotfiles & non-destructive shell blocks | Yes | Yes | Yes | Yes |
+| Shared Git config (`~/.config/git/config`) | Yes | Yes (Codespaces `~/.gitconfig` wins) | Yes (prompted identity if TTY) | Yes (prompted identity if TTY) |
+| `apt` CLI packages + distro-available modern tools | No | Yes (`sudo -n`) | Yes (`sudo -v` if TTY) | Yes (`sudo -v` if TTY) |
+| GitHub Release binary fallbacks (`~/.local/bin`) | No | Missing / `fzf < 0.48` only | Missing / `fzf < 0.48` only | Missing / `fzf < 0.48` only |
+| `build-essential`, `rsync`, `git-lfs`, `gh` | No | Only with `--profile full` | Yes | Yes |
+| `uv`/`uvx` (official) & `nodejs`/`npm` (`apt`) | No | **Skipped** (use Dev Container Features) | Yes | Yes |
+| Dev snaps (`rustup`, `go`, `docker`, `antigravity`, `code`, `multipass`) | No | **Skipped** | **Skipped** | Yes (if `snapd` available) |
+| WSL2 interop, `/etc/wsl.conf`, `~/.local/bin/wsl-cleanup` | Helpers + `wsl-cleanup` | **Skipped** | Yes | **Skipped** |
+| Starship prompt & `eza` icons | Env-matched | ASCII / no icons + badge | Nerd Font icons + `[wsl]` | Nerd Font icons |
 
-## Devcontainer & Codespaces Safety
+> **Editor note:** `vim` and `neovim` are intentionally excluded. `$EDITOR`/`$VISUAL` resolves to `code --wait` inside VS Code / Codespaces and falls back to `nano` → `vi` in standalone terminals.
 
-- **Preserves container `~/.gitconfig`:** Never overwrites `user.name`, `user.email`, `credential.helper`, `gpg.*`, or `safe.directory`. Uses `git config --global include.path` instead.
-- **Preserves image `PATH`s:** Appends a managed `# >>> dotfiles >>>` source block to existing `~/.bashrc` and `~/.zshrc` files instead of replacing them.
-- **Privilege & headless safe:** Detects `root` (`EUID -eq 0`) or passwordless `sudo -n`, runs `apt-get` with `DEBIAN_FRONTEND=noninteractive`, and skips OS packages gracefully if escalation is unavailable.
-- **Smart `$EDITOR` detection:** Uses `code --wait` inside VS Code / Codespaces, falling back to `nvim` → `vim` → `nano` → `vi`.
-- **Safe global `.gitignore`:** `git/gitignore_global` only ignores OS and editor swap clutter (never project files like `.vscode/`, `.env`, or `vendor/`).
+## Safety & Preservation Guarantees
+
+- **Preserves `~/.gitconfig`:** Shared Git config lives at `~/.config/git/config`, which Git reads *before* `~/.gitconfig`. Codespaces/Dev Container `user.*`, `credential.helper`, and `safe.directory` entries are untouched and automatically take precedence.
+- **Preserves `~/.bashrc` and `~/.zshrc`:** Chezmoi `modify_` scripts inject/update a single `# >>> dotfiles >>>` … `# <<< dotfiles <<<` block while keeping distro defaults, container `PATH`s, and tool-added lines intact (mode `0644`).
+- **Interactive vs. headless `sudo`:** Uses `sudo -n` in containers/CI/headless runs, and prompts once with `sudo -v` on interactive WSL2/desktop TTYs.
+- **Skips unnecessary `apt-get update`:** Checks `dpkg-query` and existing binaries first; if everything is satisfied, `apt-get update` is skipped.
+- **Native `apt` preferred over static binaries:** On Ubuntu 26.04+, `starship`, `eza`, `zoxide`, and `git-delta` are installed via `apt` so `apt upgrade` keeps them current. Older Debian/Ubuntu releases automatically fall back to `scripts/install-tools.sh`.
+- **Tight global `.gitignore`:** `~/.config/git/ignore` only ignores OS and editor swap clutter—never project files like `.vscode/`, `.env`, `vendor/`, `AGENTS.md`, or `CLAUDE.md`.
+- **No cross-OS credential copying:** SSH, GPG, and Git credentials remain native per-machine.
+
+## WSL2 Extras
+
+On WSL2 (detected via `/proc/sys/kernel/osrelease` containing `microsoft` or `DOTFILES_ENV=wsl`):
+
+- **Shell interop:** `e` (`explorer.exe`), `clip` (`clip.exe`), `wslopen` (`openwin`), `wslpath_win`, `clipboard_copy`, `clipboard_paste`, and `GALLIUM_DRIVER=d3d12` when `/dev/dxg` exists.
+- **`tmux` clipboard:** Mouse selections pipe directly to `clip.exe` (and OSC 52 is enabled everywhere).
+- **Git NTFS protection:** Enables `core.protectntfs = true`.
+- **`/etc/wsl.conf`:** Idempotently synced from `scripts/wsl.conf` when privilege escalation is available (run `wsl.exe --shutdown` on Windows after changes).
+- **`.wslconfig.example`:** Reference config for `%USERPROFILE%\.wslconfig` on Windows (`networkingMode=mirrored`, `dnsTunneling=true`, `autoMemoryReclaim=gradual`, `sparseVhd=true`).
+- **Cleanup utility:** `~/.local/bin/wsl-cleanup` safely cleans temp files, caches, and old editor server builds:
+  ```bash
+  wsl-cleanup --dry-run
+  wsl-cleanup --yes --no-sudo
+  ```
+
+## Local Overrides
+
+Machine-specific overrides stay untracked:
+
+- **Bash:** `~/.bashrc.local` (and `~/.config/bash/.bashrc.local` if present)
+- **Zsh:** `~/.zshrc.local`
+- **Git:** `~/.gitconfig.local` (for opt-in commit signing, credential helpers, or per-machine overrides)
 
 ## Repository Layout
 
 ```text
 .
-├── bin/
-│   └── install-tools.sh      # Arch/libc-aware GitHub Release binary installer
-├── config/
-│   ├── inputrc               # Readline case-insensitive completion & history search
-│   ├── ripgreprc             # Default ripgrep flags
-│   ├── starship.toml         # ASCII/Nerd-Font-free prompt with container badge
-│   ├── tmux.conf             # Mouse, 50k scrollback, intuitive splits
-│   └── vimrc                 # Minimal zero-plugin Vim defaults
-├── git/
-│   ├── gitconfig             # Shared Git defaults & aliases (safe for include.path)
-│   └── gitignore_global      # Tight global gitignore
-├── shell/
-│   ├── aliases.sh            # Shared Bash/Zsh aliases (eza, git, guarded docker/k8s)
-│   ├── bashrc                # Interactive Bash entrypoint
-│   ├── env.sh                # Shared PATH, smart $EDITOR, tool env vars
-│   ├── functions.sh          # mkcd, extract, ports, gclean, ta
-│   └── zshrc                 # Interactive Zsh entrypoint
-├── tests/
-│   ├── install.bats          # Installer, idempotency, preservation, shim tests
-│   ├── shell.bats            # Bash/Zsh loading, $EDITOR, functions, alias guards
-│   └── test_helper.bash      # Isolated $HOME test helpers
-└── install.sh                # Root entrypoint (auto-detected by GitHub Codespaces)
+├── .chezmoiroot                          # Points chezmoi source state to home/
+├── .wslconfig.example                    # Reference Windows %USERPROFILE%\.wslconfig
+├── install.sh                            # Universal bootstrapper (auto-detected by Codespaces)
+├── scripts/
+│   ├── install-tools.sh                  # Arch-aware GitHub Release fallback/upgrade installer
+│   └── wsl.conf                          # Reference /etc/wsl.conf synced on WSL2
+├── home/
+│   ├── .chezmoi.toml.tmpl                # Env/profile detection & interactive Git identity prompts
+│   ├── .chezmoiignore                    # Conditional ignores (.zshrc, wsl-cleanup)
+│   ├── .chezmoidata/packages.yaml        # Declarative apt & desktop snap manifest
+│   ├── .chezmoiscripts/                  # Ordered run_onchange_ / run_after_ lifecycle scripts
+│   ├── modify_dot_bashrc                 # Non-destructive ~/.bashrc managed block script
+│   ├── modify_dot_zshrc                  # Non-destructive ~/.zshrc managed block script
+│   ├── dot_inputrc                       # Readline Emacs mode & history search
+│   ├── dot_wgetrc                        # Hardened wget defaults
+│   ├── dot_tmux.conf.tmpl                # Truecolor, OSC 52, WSL2/Wayland clipboard
+│   ├── private_dot_local/bin/
+│   │   └── executable_wsl-cleanup        # WSL2 disk cleanup utility (deployed on WSL2 only)
+│   └── private_dot_config/
+│       ├── dotfiles/shell/               # env.sh.tmpl, bashrc.tmpl, zshrc.tmpl, aliases.sh.tmpl, functions.sh
+│       ├── git/                          # config.tmpl, ignore, attributes
+│       ├── ripgrep/ripgreprc             # Default ripgrep flags
+│       └── starship.toml.tmpl            # ASCII in containers; rich icons/modules on WSL2 & desktop
+└── tests/
+    ├── ci-container.sh                   # End-to-end container test runner
+    ├── install.bats                      # Bootstrap, preservation, env-mode, snap & shim tests
+    ├── shell.bats                        # Bash/Zsh loading, $EDITOR, helpers, alias guards
+    └── test_helper.bash                  # Isolated $HOME test helpers
 ```
-
-## Supported Distros
-
-- **Debian / Ubuntu** (`apt`)
-- **Fedora** (`dnf`)
-- **CentOS / RHEL** (`yum`)
-- **openSUSE** (`zypper`)
-- **Alpine** (`apk` — requires `bash`)
-- **Arch** (`pacman`)
 
 ## GitHub Codespaces Setup
 
 1. Go to **GitHub Settings → Codespaces → Dotfiles**
 2. Check **Automatically install dotfiles**
-3. Select this repository (`andreassag/dotfiles`)
+3. Select `andreassag/dotfiles`
 
-## Local Testing, Linting & Pre-Commit
+## Supported Distributions
 
-The devcontainer installs `shellcheck`, `shfmt`, `bats`, `zsh`, and `pre-commit` (with hooks automatically installed via `pre-commit install`).
+- **Ubuntu** (`24.04 LTS`, `26.04 LTS`)
+- **Debian** (`bookworm` and newer)
+
+## Local Testing, Linting & CI
 
 ```bash
 pre-commit run --all-files
-shellcheck -x install.sh bin/install-tools.sh shell/bashrc shell/env.sh shell/aliases.sh shell/functions.sh tests/test_helper.bash tests/ci-container.sh
-shfmt -d -i 4 -ci install.sh bin/install-tools.sh shell/bashrc shell/env.sh shell/aliases.sh shell/functions.sh tests/ci-container.sh
-zsh -n shell/zshrc
+shellcheck -x install.sh scripts/install-tools.sh home/modify_dot_bashrc home/modify_dot_zshrc home/private_dot_local/bin/executable_wsl-cleanup home/private_dot_config/dotfiles/shell/functions.sh tests/test_helper.bash tests/ci-container.sh tests/install.bats tests/shell.bats
+shfmt -d -i 4 -ci install.sh scripts/install-tools.sh home/modify_dot_bashrc home/modify_dot_zshrc home/private_dot_config/dotfiles/shell/functions.sh tests/ci-container.sh
 bats tests/install.bats tests/shell.bats
 ```
 
-## CI, Pre-Commit, Dependabot Auto-Merge & Keepalive
+CI (`.github/workflows/ci.yml`) runs `shellcheck`, `shfmt`, renders and validates every `.tmpl` file for `container`, `wsl`, and `desktop` (including `tomllib` validation for `starship.toml.tmpl` and `zsh -n` for `zshrc.tmpl`), and runs the full Bats + end-to-end suite across `ubuntu:24.04`, `ubuntu:26.04`, `debian:bookworm`, and `mcr.microsoft.com/devcontainers/base:ubuntu`.
 
-- **CI (`.github/workflows/ci.yml`)**: Path-filtered to run only when `install.sh`, `bin/**`, `shell/**`, `git/**`, `config/**`, `tests/**`, or `ci.yml` change. Runs `shellcheck`, `shfmt`, `zsh -n`, and executes the Bats suite plus full `standard` install & idempotency checks across `ubuntu:24.04`, `debian:bookworm`, `fedora:41`, `alpine:3.21`, and `mcr.microsoft.com/devcontainers/base:ubuntu`.
-- **Pre-Commit (`.github/workflows/pre-commit.yml`)**: Path-filtered workflow running `pre-commit run --all-files` (formatting, YAML/JSON validation, shebang checks, ShellCheck, `shfmt`, and `zsh -n`).
-- **Dependabot Auto-Merge (`.github/workflows/dependabot-auto-merge.yml`)**: Path-filtered to `.github/**`, `.devcontainer/**`, and `.pre-commit-config.yaml`. Automatically approves and enables squash auto-merge on `patch` and `minor` Dependabot updates once CI passes (`major` updates stay manual).
-  - Requires **Settings → General → Pull Requests → Allow auto-merge** and **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**.
-- **Keepalive (`.github/workflows/keepalive.yml`)**: Runs twice a month and creates an empty `[skip ci]` commit if the repository has had no commits in `>= 50` days, preventing GitHub from disabling scheduled workflows after 60 days of inactivity.
+> **Environment overrides for testing:** `DOTFILES_ENV` (`container` | `wsl` | `desktop`), `DOTFILES_PROFILE` (`minimal` | `standard` | `full`), `DOTFILES_NON_INTERACTIVE=true`, `DOTFILES_INSTALL_PACKAGES`, `DOTFILES_INSTALL_BINARIES`, `DOTFILES_INSTALL_SNAPS`, `DOTFILES_UPGRADE_BINARIES`.

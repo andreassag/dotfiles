@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    printf '[%s] %s\n' "$level" "$msg"
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+{{- if not .install_binaries }}
+log_msg "INFO" "Skipping GitHub Release binary fallback installation"
+exit 0
+{{- else }}
+HELPER={{ joinPath .chezmoi.workingTree "scripts/install-tools.sh" | quote }}
+if [[ ! -f "$HELPER" ]]; then
+    log_msg "WARN" "Binary installer not found at ${HELPER}; skipping"
+    exit 0
+fi
+
+args=(--bin-dir "${HOME}/.local/bin")
+{{- if .upgrade_binaries }}
+args+=(--upgrade)
+{{- end }}
+
+log_msg "INFO" "Running modern CLI binary fallback installer (upgrade={{ .upgrade_binaries }})"
+bash "$HELPER" "${args[@]}"
+{{- end }}

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+START_MARKER="# >>> dotfiles >>>"
+END_MARKER="# <<< dotfiles <<<"
+
+BLOCK=$(
+    cat <<'EOF'
+# >>> dotfiles >>>
+[ -f "${HOME}/.config/dotfiles/shell/bashrc" ] && . "${HOME}/.config/dotfiles/shell/bashrc"
+# <<< dotfiles <<<
+EOF
+)
+
+input="$(cat)"
+
+if [[ -z "$input" ]]; then
+    printf '%s\n' "$BLOCK"
+    exit 0
+fi
+
+if grep -Fqx "$START_MARKER" <<<"$input" && grep -Fqx "$END_MARKER" <<<"$input"; then
+    in_block=false
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "$START_MARKER" ]]; then
+            printf '%s\n' "$BLOCK"
+            in_block=true
+            continue
+        fi
+        if [[ "$in_block" == "true" ]]; then
+            if [[ "$line" == "$END_MARKER" ]]; then
+                in_block=false
+            fi
+            continue
+        fi
+        printf '%s\n' "$line"
+    done <<<"$input"
+else
+    printf '%s\n\n%s\n' "$input" "$BLOCK"
+fi

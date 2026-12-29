@@ -1,0 +1,50 @@
+apt:
+  standard:
+    - git
+    - curl
+    - wget
+    - htop
+    - tree
+    - jq
+    - unzip
+    - tmux
+    - ripgrep
+    - fd-find
+    - bat
+    - fzf
+    - direnv
+    - bash-completion
+    - ca-certificates
+  # Installed via apt whenever available in the distro's repos (e.g., Ubuntu 26.04);
+  # missing ones fall back to scripts/install-tools.sh.
+  modern_optional:
+    - starship
+    - eza
+    - zoxide
+    - git-delta
+  full_common:
+    - build-essential
+    - rsync
+    - git-lfs
+  full_optional:
+    - gh
+  full_non_container:
+    - nodejs
+    - npm
+  desktop_optional:
+    - wl-clipboard
+
+snaps:
+  dev:
+    - name: rustup
+      classic: true
+    - name: go
+      classic: true
+    - name: docker
+      classic: false
+    - name: antigravity
+      classic: true
+    - name: code
+      classic: true
+    - name: multipass
+      classic: false

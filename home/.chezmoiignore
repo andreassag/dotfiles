@@ -1,0 +1,7 @@
+{{- if and (not (lookPath "zsh")) (not (stat (joinPath .chezmoi.homeDir ".zshrc"))) }}
+.zshrc
+{{- end }}
+{{- if not .is_wsl }}
+.local
+.local/**
+{{- end }}

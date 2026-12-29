@@ -1,0 +1,88 @@
+{{- $envOverride := lower (env "DOTFILES_ENV") -}}
+{{- $detectedEnv := "desktop" -}}
+{{- if or (eq $envOverride "container") (eq $envOverride "wsl") (eq $envOverride "desktop") -}}
+    {{- $detectedEnv = $envOverride -}}
+{{- else if or (eq (env "CODESPACES") "true") (eq (env "REMOTE_CONTAINERS") "true") -}}
+    {{- $detectedEnv = "container" -}}
+{{- else if contains "microsoft" (lower (default "" .chezmoi.kernel.osrelease)) -}}
+    {{- $detectedEnv = "wsl" -}}
+{{- end -}}
+
+{{- $isContainer := eq $detectedEnv "container" -}}
+{{- $isWSL := eq $detectedEnv "wsl" -}}
+{{- $isDesktop := eq $detectedEnv "desktop" -}}
+
+{{- $nonInteractiveEnv := lower (env "DOTFILES_NON_INTERACTIVE") -}}
+{{- $nonInteractive := or $isContainer (ne (env "CI") "") (eq $nonInteractiveEnv "1") (eq $nonInteractiveEnv "true") (not stdinIsATTY) -}}
+
+{{- $profile := lower (env "DOTFILES_PROFILE") -}}
+{{- if and (ne $profile "minimal") (ne $profile "standard") (ne $profile "full") -}}
+    {{- if $isContainer -}}
+        {{- $profile = "standard" -}}
+    {{- else -}}
+        {{- $profile = "full" -}}
+    {{- end -}}
+{{- end -}}
+
+{{- $installPackages := ne $profile "minimal" -}}
+{{- $pkgOverride := lower (env "DOTFILES_INSTALL_PACKAGES") -}}
+{{- if eq $pkgOverride "false" -}}
+    {{- $installPackages = false -}}
+{{- else if eq $pkgOverride "true" -}}
+    {{- $installPackages = true -}}
+{{- end -}}
+
+{{- $installBinaries := ne $profile "minimal" -}}
+{{- $binOverride := lower (env "DOTFILES_INSTALL_BINARIES") -}}
+{{- if eq $binOverride "false" -}}
+    {{- $installBinaries = false -}}
+{{- else if eq $binOverride "true" -}}
+    {{- $installBinaries = true -}}
+{{- end -}}
+
+{{- $installSnaps := and $isDesktop (eq $profile "full") -}}
+{{- $snapOverride := lower (env "DOTFILES_INSTALL_SNAPS") -}}
+{{- if eq $snapOverride "false" -}}
+    {{- $installSnaps = false -}}
+{{- else if eq $snapOverride "true" -}}
+    {{- $installSnaps = true -}}
+{{- end -}}
+
+{{- $upgradeOverride := lower (env "DOTFILES_UPGRADE_BINARIES") -}}
+{{- $upgradeBinaries := or (eq $upgradeOverride "1") (eq $upgradeOverride "true") -}}
+
+{{- $logFile := env "DOTFILES_LOG_FILE" -}}
+{{- if eq $logFile "" -}}
+    {{- $logFile = joinPath .chezmoi.homeDir ".dotfiles-install.log" -}}
+{{- end -}}
+
+{{- $gitName := "" -}}
+{{- $gitEmail := "" -}}
+{{- if and (not $isContainer) (not $nonInteractive) -}}
+    {{- $gitName = promptStringOnce . "git_name" "Git user.name" "andreassag" -}}
+    {{- $gitEmail = promptStringOnce . "git_email" "Git user.email" "30706568+andreassag@users.noreply.github.com" -}}
+{{- else -}}
+    {{- if hasKey . "git_name" -}}
+        {{- $gitName = printf "%v" (index . "git_name") -}}
+    {{- end -}}
+    {{- if hasKey . "git_email" -}}
+        {{- $gitEmail = printf "%v" (index . "git_email") -}}
+    {{- end -}}
+{{- end -}}
+
+umask = 0o022
+
+[data]
+    env = {{ $detectedEnv | quote }}
+    is_container = {{ $isContainer }}
+    is_wsl = {{ $isWSL }}
+    is_desktop = {{ $isDesktop }}
+    profile = {{ $profile | quote }}
+    install_packages = {{ $installPackages }}
+    install_binaries = {{ $installBinaries }}
+    install_snaps = {{ $installSnaps }}
+    upgrade_binaries = {{ $upgradeBinaries }}
+    non_interactive = {{ $nonInteractive }}
+    log_file = {{ $logFile | quote }}
+    git_name = {{ $gitName | quote }}
+    git_email = {{ $gitEmail | quote }}

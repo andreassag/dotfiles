@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Interactive Bash configuration managed by dotfiles
+# Interactive Bash configuration managed by chezmoi
 
 # If not running interactively, don't do anything
 case $- in
@@ -7,10 +7,7 @@ case $- in
     *) return ;;
 esac
 
-if [[ -z "${DOTFILES_DIR:-}" ]]; then
-    DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-    export DOTFILES_DIR
-fi
+DOTFILES_SHELL_DIR="${HOME}/.config/dotfiles/shell"
 
 # History settings
 HISTCONTROL=ignoreboth:erasedups
@@ -21,23 +18,23 @@ shopt -s checkwinsize
 shopt -s globstar 2>/dev/null || true
 
 # Shared environment, aliases, and functions
-if [[ -f "$DOTFILES_DIR/shell/env.sh" ]]; then
+if [[ -f "${DOTFILES_SHELL_DIR}/env.sh" ]]; then
     # shellcheck source=/dev/null
-    source "$DOTFILES_DIR/shell/env.sh"
+    source "${DOTFILES_SHELL_DIR}/env.sh"
 fi
 
-if [[ -f "$DOTFILES_DIR/shell/aliases.sh" ]]; then
+if [[ -f "${DOTFILES_SHELL_DIR}/aliases.sh" ]]; then
     # shellcheck source=/dev/null
-    source "$DOTFILES_DIR/shell/aliases.sh"
+    source "${DOTFILES_SHELL_DIR}/aliases.sh"
 fi
 
-if [[ -f "$DOTFILES_DIR/shell/functions.sh" ]]; then
+if [[ -f "${DOTFILES_SHELL_DIR}/functions.sh" ]]; then
     # shellcheck source=/dev/null
-    source "$DOTFILES_DIR/shell/functions.sh"
+    source "${DOTFILES_SHELL_DIR}/functions.sh"
 fi
 
-# Programmable bash completion
-if ! shopt -oq posix; then
+# Programmable bash completion (guarded against double-loading)
+if ! shopt -oq posix && [[ -z "${BASH_COMPLETION_VERSINFO:-}" ]]; then
     if [[ -f /usr/share/bash-completion/bash_completion ]]; then
         # shellcheck source=/dev/null
         source /usr/share/bash-completion/bash_completion
@@ -47,10 +44,20 @@ if ! shopt -oq posix; then
     fi
 fi
 
-# NVM bash completion (if installed)
-if [[ -s "${NVM_DIR:-$HOME/.nvm}/bash_completion" ]]; then
-    # shellcheck source=/dev/null
-    source "${NVM_DIR:-$HOME/.nvm}/bash_completion"
+# Mamba shell hook (if installed)
+if [[ -n "${MAMBA_EXE:-}" && -x "${MAMBA_EXE}" ]]; then
+    if __mamba_setup="$("$MAMBA_EXE" shell hook --shell bash --root-prefix "$MAMBA_ROOT_PREFIX" 2>/dev/null)"; then
+        eval "$__mamba_setup"
+    fi
+    unset __mamba_setup
+fi
+
+# uv / uvx shell completion (if installed)
+if command -v uv >/dev/null 2>&1; then
+    eval "$(uv generate-shell-completion bash)"
+fi
+if command -v uvx >/dev/null 2>&1; then
+    eval "$(uvx --generate-shell-completion bash)"
 fi
 
 # Prompt: Starship with clean native Bash fallback (skip Starship on dumb terminals)
@@ -84,7 +91,11 @@ if command -v direnv >/dev/null 2>&1; then
 fi
 
 # Load local customizations if they exist
-if [[ -f "$HOME/.bashrc.local" ]]; then
+if [[ -f "${HOME}/.bashrc.local" ]]; then
     # shellcheck source=/dev/null
-    source "$HOME/.bashrc.local"
+    source "${HOME}/.bashrc.local"
+fi
+if [[ -f "${HOME}/.config/bash/.bashrc.local" ]]; then
+    # shellcheck source=/dev/null
+    source "${HOME}/.config/bash/.bashrc.local"
 fi

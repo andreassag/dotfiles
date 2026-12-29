@@ -1,16 +1,14 @@
-# Interactive Zsh configuration managed by dotfiles
+# Interactive Zsh configuration managed by chezmoi
 
 # If not running interactively, don't do anything
 [[ -o interactive ]] || return
 
-if [[ -z "${DOTFILES_DIR:-}" ]]; then
-    DOTFILES_DIR="${${(%):-%x}:A:h:h}"
-    export DOTFILES_DIR
-fi
+DOTFILES_SHELL_DIR="${HOME}/.config/dotfiles/shell"
 
 # History & Zsh options
 HISTFILE="$HOME/.zsh_history"
 HISTSIZE=10000
+SAVEHIST=10000
 setopt APPEND_HISTORY
 setopt SHARE_HISTORY
 setopt HIST_IGNORE_DUPS
@@ -23,9 +21,17 @@ autoload -Uz compinit
 compinit -C
 
 # Shared environment, aliases, and functions
-[[ -f "$DOTFILES_DIR/shell/env.sh" ]] && source "$DOTFILES_DIR/shell/env.sh"
-[[ -f "$DOTFILES_DIR/shell/aliases.sh" ]] && source "$DOTFILES_DIR/shell/aliases.sh"
-[[ -f "$DOTFILES_DIR/shell/functions.sh" ]] && source "$DOTFILES_DIR/shell/functions.sh"
+[[ -f "${DOTFILES_SHELL_DIR}/env.sh" ]] && source "${DOTFILES_SHELL_DIR}/env.sh"
+[[ -f "${DOTFILES_SHELL_DIR}/aliases.sh" ]] && source "${DOTFILES_SHELL_DIR}/aliases.sh"
+[[ -f "${DOTFILES_SHELL_DIR}/functions.sh" ]] && source "${DOTFILES_SHELL_DIR}/functions.sh"
+
+# uv / uvx shell completion (if installed)
+if command -v uv >/dev/null 2>&1; then
+    eval "$(uv generate-shell-completion zsh)"
+fi
+if command -v uvx >/dev/null 2>&1; then
+    eval "$(uvx --generate-shell-completion zsh)"
+fi
 
 # Prompt: Starship with clean native Zsh fallback (skip Starship on dumb terminals)
 if [[ "${TERM:-dumb}" != "dumb" ]] && command -v starship >/dev/null 2>&1; then
@@ -56,4 +62,4 @@ if command -v direnv >/dev/null 2>&1; then
 fi
 
 # Load local customizations if they exist
-[[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
+[[ -f "${HOME}/.zshrc.local" ]] && source "${HOME}/.zshrc.local"

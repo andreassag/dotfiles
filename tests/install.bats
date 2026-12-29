@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 load test_helper
+bats_require_minimum_version 1.5.0
 
 setup() {
     setup_test_home
@@ -15,6 +16,8 @@ teardown() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"--profile"* ]]
     [[ "$output" == *"--minimal"* ]]
+    [[ "$output" == *"--no-snaps"* ]]
+    [[ "$output" == *"--upgrade"* ]]
     [[ "$output" == *"--dry-run"* ]]
 }
 
@@ -30,21 +33,24 @@ teardown() {
     [ -z "$(ls -A "$TEST_HOME")" ]
 }
 
-@test "--minimal creates expected symlinks and writes timed log" {
-    run "${REPO_ROOT}/install.sh" --minimal
+@test "--minimal deploys expected configs without vim/nvim and writes log" {
+    run env DOTFILES_ENV=desktop "${REPO_ROOT}/install.sh" --minimal --non-interactive
     [ "$status" -eq 0 ]
 
-    [ -L "${TEST_HOME}/.inputrc" ]
-    [ -L "${TEST_HOME}/.tmux.conf" ]
-    [ -L "${TEST_HOME}/.vimrc" ]
-    [ -L "${TEST_HOME}/.config/starship.toml" ]
-    [ -L "${TEST_HOME}/.config/ripgrep/ripgreprc" ]
-    [ -L "${TEST_HOME}/.config/git/ignore" ]
+    [ -f "${TEST_HOME}/.inputrc" ]
+    [ -f "${TEST_HOME}/.wgetrc" ]
+    [ -f "${TEST_HOME}/.tmux.conf" ]
+    [ -f "${TEST_HOME}/.config/starship.toml" ]
+    [ -f "${TEST_HOME}/.config/ripgrep/ripgreprc" ]
+    [ -f "${TEST_HOME}/.config/git/config" ]
+    [ -f "${TEST_HOME}/.config/git/ignore" ]
+    [ -f "${TEST_HOME}/.config/git/attributes" ]
+    [ ! -e "${TEST_HOME}/.vimrc" ]
+    [ ! -e "${TEST_HOME}/.config/nvim" ]
     [ -f "${TEST_HOME}/.dotfiles-install.log" ]
-    grep -q "Completed tool configs in" "${TEST_HOME}/.dotfiles-install.log"
 }
 
-@test "preserves Codespaces/devcontainer ~/.gitconfig values via include.path" {
+@test "container mode preserves Codespaces ~/.gitconfig and ~/.bashrc (mode 0644) and uses ASCII Starship" {
     cat >"${TEST_HOME}/.gitconfig" <<'EOF'
 [user]
     name = Codespaces User
@@ -54,57 +60,109 @@ teardown() {
 [safe]
     directory = *
 EOF
+    printf "export PATH=\"/opt/container-tool/bin:\$PATH\"\n" >"${TEST_HOME}/.bashrc"
+    chmod 644 "${TEST_HOME}/.bashrc"
 
-    run "${REPO_ROOT}/install.sh" --minimal
+    run env CODESPACES=true "${REPO_ROOT}/install.sh" --minimal
     [ "$status" -eq 0 ]
 
-    # Pre-existing container values must remain intact
+    # Pre-existing container values must remain intact and take precedence over ~/.config/git/config
     [ "$(git config --global user.name)" = "Codespaces User" ]
     [ "$(git config --global user.email)" = "codespaces@example.com" ]
     [ "$(git config --global credential.helper)" = "/.codespaces/bin/gitcredential_github.sh" ]
     [ "$(git config --global safe.directory)" = "*" ]
 
-    # Dotfiles git settings must also be active via include.path
-    [ "$(git config --global --includes pull.rebase)" = "true" ]
-    [ "$(git config --global --includes alias.st)" = "status" ]
-    [ "$(git config --global --includes --path core.excludesfile)" = "${TEST_HOME}/.config/git/ignore" ]
-}
+    # Shared dotfiles git settings must be active via ~/.config/git/config
+    [ "$(git config --get pull.rebase)" = "true" ]
+    [ "$(git config --get alias.st)" = "status" ]
+    [ "$(git config --path core.excludesfile)" = "${TEST_HOME}/.config/git/ignore" ]
+    [ "$(git config --path core.attributesfile)" = "${TEST_HOME}/.config/git/attributes" ]
 
-@test "preserves existing container ~/.bashrc and ~/.zshrc lines" {
-    printf "export PATH=\"/opt/container-tool/bin:\$PATH\"\n" >"${TEST_HOME}/.bashrc"
-    printf "export PATH=\"/opt/zsh-container-tool/bin:\$PATH\"\n" >"${TEST_HOME}/.zshrc"
-
-    run "${REPO_ROOT}/install.sh" --minimal
-    [ "$status" -eq 0 ]
-
+    # ~/.bashrc must preserve container lines, keep mode 0644, and have managed block
     grep -Fq "export PATH=\"/opt/container-tool/bin:\$PATH\"" "${TEST_HOME}/.bashrc"
     grep -Fq "# >>> dotfiles >>>" "${TEST_HOME}/.bashrc"
     grep -Fq "# <<< dotfiles <<<" "${TEST_HOME}/.bashrc"
+    [ "$(stat -c '%a' "${TEST_HOME}/.bashrc")" = "644" ]
 
-    grep -Fq "export PATH=\"/opt/zsh-container-tool/bin:\$PATH\"" "${TEST_HOME}/.zshrc"
-    grep -Fq "# >>> dotfiles >>>" "${TEST_HOME}/.zshrc"
-    grep -Fq "# <<< dotfiles <<<" "${TEST_HOME}/.zshrc"
+    # Container Starship must use ASCII symbol and container badges
+    grep -Fq 'symbol = "git:"' "${TEST_HOME}/.config/starship.toml"
+    grep -Fq 'CODESPACES' "${TEST_HOME}/.config/starship.toml"
+    run ! grep -Fq '[python]' "${TEST_HOME}/.config/starship.toml"
 }
 
-@test "running install.sh twice is idempotent and preserves backups" {
-    printf '" original vimrc\n' >"${TEST_HOME}/.vimrc"
+@test "running install.sh twice is idempotent" {
+    printf 'export CUSTOM_VAR=1\n' >"${TEST_HOME}/.bashrc"
 
-    run "${REPO_ROOT}/install.sh" --minimal
+    run env DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal
+    [ "$status" -eq 0 ]
+    run env DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal
     [ "$status" -eq 0 ]
 
-    run "${REPO_ROOT}/install.sh" --minimal
+    grep -Fq 'export CUSTOM_VAR=1' "${TEST_HOME}/.bashrc"
+    [ "$(grep -c '# >>> dotfiles >>>' "${TEST_HOME}/.bashrc")" -eq 1 ]
+    [ "$(grep -c '# <<< dotfiles <<<' "${TEST_HOME}/.bashrc")" -eq 1 ]
+}
+
+@test "WSL2 mode deploys wsl-cleanup, sets protectntfs, adds [wsl] badge, and skips snaps" {
+    run env DOTFILES_ENV=wsl "${REPO_ROOT}/install.sh" --minimal --non-interactive
     [ "$status" -eq 0 ]
 
-    [ -f "${TEST_HOME}/.vimrc.backup" ]
-    grep -Fq '" original vimrc' "${TEST_HOME}/.vimrc.backup"
+    [ -x "${TEST_HOME}/.local/bin/wsl-cleanup" ]
+    [ "$(git config --get core.protectntfs)" = "true" ]
+    grep -Fq '[wsl]' "${TEST_HOME}/.config/starship.toml"
+    grep -Fq 'clip.exe' "${TEST_HOME}/.tmux.conf"
+    grep -Fq 'GALLIUM_DRIVER' "${TEST_HOME}/.config/dotfiles/shell/env.sh"
+    grep -Fq "alias wslopen='openwin'" "${TEST_HOME}/.config/dotfiles/shell/aliases.sh"
+    grep -Fq 'Skipping snap installation' "${TEST_HOME}/.dotfiles-install.log"
+}
 
-    local rc_markers
-    rc_markers="$(grep -c '# >>> dotfiles >>>' "${TEST_HOME}/.bashrc")"
-    [ "$rc_markers" -eq 1 ]
+@test "desktop mode uses rich Starship, omits wsl-cleanup, and installs dev snaps with --classic" {
+    local sysbin="${TEST_HOME}/sysbin"
+    build_isolated_sysbin "$sysbin"
 
-    local include_count
-    include_count="$(git config --global --get-all include.path | grep -Fc "${REPO_ROOT}/git/gitconfig")"
-    [ "$include_count" -eq 1 ]
+    cat >"${sysbin}/snap" <<EOF
+#!/usr/bin/env sh
+case "\${1:-}" in
+    list)
+        if [ "\${2:-}" = "code" ]; then
+            echo "code 1.0 latest/stable"
+            exit 0
+        fi
+        if [ -z "\${2:-}" ]; then
+            echo "Name Version"
+            exit 0
+        fi
+        exit 1
+        ;;
+    install)
+        shift
+        echo "\$*" >> "${TEST_HOME}/snap.calls"
+        exit 0
+        ;;
+esac
+exit 1
+EOF
+    chmod +x "${sysbin}/snap"
+    create_stub_bin "$sysbin" "sudo" "if [ \"\$1\" = \"-n\" ]; then shift; fi; if [ \"\$1\" = \"true\" ]; then exit 0; fi; exec \"\$@\""
+
+    run env PATH="$sysbin" DOTFILES_ENV=desktop DOTFILES_PROFILE=full \
+        DOTFILES_INSTALL_PACKAGES=false DOTFILES_INSTALL_BINARIES=false \
+        DOTFILES_INSTALL_SNAPS=true DOTFILES_NON_INTERACTIVE=true \
+        "${REPO_ROOT}/install.sh"
+    [ "$status" -eq 0 ]
+
+    [ ! -e "${TEST_HOME}/.local/bin/wsl-cleanup" ]
+    grep -Fq '[python]' "${TEST_HOME}/.config/starship.toml"
+    grep -Fq '[direnv]' "${TEST_HOME}/.config/starship.toml"
+    run ! grep -Fq 'protectntfs' "${TEST_HOME}/.config/git/config"
+
+    [ -f "${TEST_HOME}/snap.calls" ]
+    grep -Fxq 'rustup --classic' "${TEST_HOME}/snap.calls"
+    grep -Fxq 'go --classic' "${TEST_HOME}/snap.calls"
+    grep -Fxq 'docker' "${TEST_HOME}/snap.calls"
+    grep -Fxq 'antigravity --classic' "${TEST_HOME}/snap.calls"
+    grep -Fxq 'multipass' "${TEST_HOME}/snap.calls"
+    run ! grep -Fq 'code' "${TEST_HOME}/snap.calls"
 }
 
 @test "creates ~/.local/bin/fd and ~/.local/bin/bat shims for fdfind/batcat" {
@@ -113,7 +171,7 @@ EOF
     create_stub_bin "$sysbin" "fdfind" "echo fdfind-stub"
     create_stub_bin "$sysbin" "batcat" "echo batcat-stub"
 
-    run env PATH="$sysbin" "${REPO_ROOT}/install.sh" --minimal
+    run env PATH="$sysbin" DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal
     [ "$status" -eq 0 ]
 
     [ -L "${TEST_HOME}/.local/bin/fd" ]
@@ -122,14 +180,15 @@ EOF
     [ "$(readlink "${TEST_HOME}/.local/bin/bat")" = "${sysbin}/batcat" ]
 }
 
-@test "global gitignore ignores OS/editor clutter without hiding .vscode, vendor, or .env" {
-    run "${REPO_ROOT}/install.sh" --minimal
+@test "global gitignore ignores OS/editor clutter without hiding .vscode, vendor, .env, or AGENTS.md" {
+    run env DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal
     [ "$status" -eq 0 ]
 
     local repo="${TEST_HOME}/sample-repo"
     mkdir -p "${repo}/.vscode" "${repo}/vendor"
     git -C "$repo" init -q
-    touch "${repo}/.DS_Store" "${repo}/foo.swp" "${repo}/.vscode/settings.json" "${repo}/vendor/pkg.go" "${repo}/.env"
+    touch "${repo}/.DS_Store" "${repo}/foo.swp" "${repo}/.vscode/settings.json" \
+        "${repo}/vendor/pkg.go" "${repo}/.env" "${repo}/AGENTS.md"
 
     run git -C "$repo" check-ignore -q .DS_Store
     [ "$status" -eq 0 ]
@@ -142,32 +201,6 @@ EOF
     [ "$status" -ne 0 ]
     run git -C "$repo" check-ignore -q .env
     [ "$status" -ne 0 ]
-}
-
-@test "dnf package check recognizes RPM virtual provides (e.g. curl-minimal, wget2-wget)" {
-    local sysbin="${TEST_HOME}/sysbin"
-    build_isolated_sysbin "$sysbin"
-    create_stub_bin "$sysbin" "dnf" "echo \"\$*\" >> \"${TEST_HOME}/dnf.calls\"; exit 0"
-    cat >"${sysbin}/rpm" <<'EOF'
-#!/usr/bin/env sh
-if [ "${1:-}" = "-q" ] && [ "${2:-}" = "--whatprovides" ]; then
-    case "${3:-}" in
-        curl | wget) exit 0 ;;
-    esac
-    exit 1
-fi
-if [ "${1:-}" = "-q" ]; then
-    case "${2:-}" in
-        curl | wget) exit 1 ;;
-        *) exit 0 ;;
-    esac
-fi
-exit 1
-EOF
-    chmod +x "${sysbin}/rpm"
-
-    run env PATH="$sysbin" "${REPO_ROOT}/install.sh" --no-binaries
-    [ "$status" -eq 0 ]
-    grep -Fq "skipping package manager update" "${TEST_HOME}/.dotfiles-install.log"
-    [ ! -e "${TEST_HOME}/dnf.calls" ]
+    run git -C "$repo" check-ignore -q AGENTS.md
+    [ "$status" -ne 0 ]
 }
