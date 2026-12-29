@@ -33,8 +33,8 @@ If you already cloned the repo:
 It detects the environment automatically and adapts accordingly:
 
 - **Containers (Codespaces / Dev Containers):** Lightweight CLI setup (`ripgrep`, `fd`, `bat`, `fzf`, `jq`, `tmux`, `starship`, `eza`, `zoxide`, `delta`, `direnv`) with an ASCII prompt. Leaves container Git and shell settings intact.
-- **WSL2:** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, Windows interop shortcuts (`e`, `clip`, `wslopen`, `clipboard_copy`/`clipboard_paste`), `/etc/wsl.conf` sync, and a `wsl-cleanup` command.
-- **Desktop (Ubuntu/Debian):** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, richer Nerd Font prompt, Wayland clipboard integration, and dev snaps (`rustup`, `go`, `docker`, `antigravity`, `code`, `multipass`).
+- **WSL2:** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, GPG signing (when `key.txt` is present), Windows interop shortcuts (`e`, `clip`, `wslopen`, `clipboard_copy`/`clipboard_paste`), `/etc/wsl.conf` sync, and a `wsl-cleanup` command.
+- **Desktop (Ubuntu/Debian):** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, GPG signing (when `key.txt` is present), JetBrainsMono & Symbols Nerd Fonts (with Fontconfig fallback and GNOME monospace config), Wayland clipboard integration, and dev snaps (`rustup`, `go`, `docker`, `antigravity`, `code`, `multipass`).
 
 `vim` and `neovim` are excluded. The default editor is `code --wait` inside VS Code/Codespaces, falling back to `nano` then `vi`.
 
@@ -62,4 +62,5 @@ chezmoi update      # Pull latest changes and apply
 ```
 
 - **Local overrides** (untracked): `~/.bashrc.local`, `~/.zshrc.local`, and `~/.gitconfig.local`.
-- **WSL2 cleanup:** Run `wsl-cleanup --dry-run` to inspect reclaimable caches; see `.wslconfig.example` for recommended Windows `%USERPROFILE%\.wslconfig` settings.
+- **GPG signing on a new machine:** Copy your backed-up `age` key to `~/.config/chezmoi/key.txt` (`chmod 600`) and run `chezmoi apply` to import your signing key, ownertrust, and enable Git commit signing.
+- **WSL2 cleanup & fonts:** Run `wsl-cleanup --dry-run` to inspect reclaimable caches; see `.wslconfig.example` for recommended Windows `%USERPROFILE%\.wslconfig` settings. On WSL2, install a Nerd Font in Windows Terminal for icons.

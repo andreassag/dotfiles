@@ -31,8 +31,11 @@ apt:
   full_non_container:
     - nodejs
     - npm
+    - gnupg
+    - pinentry-curses
   desktop_optional:
     - wl-clipboard
+    - fontconfig
 
 snaps:
   dev:

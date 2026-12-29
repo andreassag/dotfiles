@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{{- if or (not .is_desktop) (eq .profile "minimal") (not .install_binaries) }}
+exit 0
+{{- else }}
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+FONT_HELPER={{ joinPath .chezmoi.workingTree "scripts/install-fonts.sh" | quote }}
+if [[ ! -f "$FONT_HELPER" ]]; then
+    log_msg "WARN" "Font installer not found at ${FONT_HELPER}; skipping"
+    exit 0
+fi
+
+args=()
+{{- if .upgrade_binaries }}
+args+=(--upgrade)
+{{- end }}
+
+log_msg "INFO" "Ensuring Nerd Fonts are installed for desktop terminal icons"
+bash "$FONT_HELPER" "${args[@]}"
+
+# Configure GNOME default monospace font (inherited by Ptyxis) when a session bus is available
+TARGET_FONT="'JetBrainsMono Nerd Font 11'"
+if command -v gsettings >/dev/null 2>&1; then
+    if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "/run/user/$(id -u)/bus" ]]; then
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+        export DBUS_SESSION_BUS_ADDRESS
+    fi
+
+    if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && grep -Fxq "org.gnome.desktop.interface" < <(gsettings list-schemas 2>/dev/null || true); then
+        current_font="$(gsettings get org.gnome.desktop.interface monospace-font-name 2>/dev/null || true)"
+        if [[ "$current_font" != "$TARGET_FONT" ]]; then
+            if gsettings set org.gnome.desktop.interface monospace-font-name "JetBrainsMono Nerd Font 11" 2>/dev/null; then
+                log_msg "INFO" "Set GNOME monospace-font-name to JetBrainsMono Nerd Font 11"
+            else
+                log_msg "WARN" "Could not update GNOME monospace-font-name (no writable dconf session)"
+            fi
+        else
+            log_msg "INFO" "GNOME monospace-font-name already set to JetBrainsMono Nerd Font 11"
+        fi
+    fi
+fi
+{{- end }}

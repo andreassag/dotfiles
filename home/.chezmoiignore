@@ -5,3 +5,11 @@
 .local
 .local/**
 {{- end }}
+{{- if .is_container }}
+.gnupg
+.gnupg/**
+{{- end }}
+{{- if not .is_desktop }}
+.config/fontconfig
+.config/fontconfig/**
+{{- end }}

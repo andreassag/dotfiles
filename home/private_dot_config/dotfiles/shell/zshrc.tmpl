@@ -61,5 +61,12 @@ if command -v direnv >/dev/null 2>&1; then
     eval "$(direnv hook zsh)"
 fi
 
+# GPG TTY for terminal commit signing prompts
+if command -v gpg >/dev/null 2>&1; then
+    if GPG_TTY="$(tty 2>/dev/null)"; then
+        export GPG_TTY
+    fi
+fi
+
 # Load local customizations if they exist
 [[ -f "${HOME}/.zshrc.local" ]] && source "${HOME}/.zshrc.local"

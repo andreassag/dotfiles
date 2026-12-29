@@ -7,6 +7,7 @@ on:
       - "install.sh"
       - "scripts/**"
       - "home/**"
+      - "secrets/**"
       - ".chezmoiroot"
       - ".wslconfig.example"
       - "tests/**"
@@ -16,6 +17,7 @@ on:
       - "install.sh"
       - "scripts/**"
       - "home/**"
+      - "secrets/**"
       - ".chezmoiroot"
       - ".wslconfig.example"
       - "tests/**"
@@ -49,6 +51,7 @@ jobs:
           shellcheck -x \
             install.sh \
             scripts/install-tools.sh \
+            scripts/install-fonts.sh \
             home/modify_dot_bashrc \
             home/modify_dot_zshrc \
             home/private_dot_local/bin/executable_wsl-cleanup \
@@ -63,6 +66,7 @@ jobs:
           shfmt -d -i 4 -ci \
             install.sh \
             scripts/install-tools.sh \
+            scripts/install-fonts.sh \
             home/modify_dot_bashrc \
             home/modify_dot_zshrc \
             home/private_dot_config/dotfiles/shell/functions.sh \
@@ -90,7 +94,9 @@ jobs:
                      home/.chezmoiscripts/run_onchange_20-install-modern-binaries.sh.tmpl \
                      home/.chezmoiscripts/run_onchange_30-install-uv.sh.tmpl \
                      home/.chezmoiscripts/run_onchange_40-install-snaps.sh.tmpl \
+                     home/.chezmoiscripts/run_onchange_45-install-fonts.sh.tmpl \
                      home/.chezmoiscripts/run_onchange_50-setup-wsl-system.sh.tmpl \
+                     home/.chezmoiscripts/run_after_55-setup-gpg.sh.tmpl \
                      home/.chezmoiscripts/run_after_60-setup-shims-and-delta.sh.tmpl; do
               out="${tmp}/$(basename "${f%.tmpl}")"
               chezmoi execute-template --config "$cfg" --source "$PWD" < "$f" > "$out"

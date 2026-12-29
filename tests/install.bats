@@ -260,3 +260,108 @@ EOF
     [ -f "${TEST_HOME}/.config/git/config" ]
     [ -f "${TEST_HOME}/.bashrc" ]
 }
+
+@test "container mode omits ~/.gnupg, ~/.config/fontconfig, and gpg.gitconfig" {
+    run env CODESPACES=true "${REPO_ROOT}/install.sh" --profile standard --no-packages --no-binaries
+    [ "$status" -eq 0 ]
+    [ ! -e "${TEST_HOME}/.gnupg" ]
+    [ ! -e "${TEST_HOME}/.config/fontconfig" ]
+    [ ! -e "${TEST_HOME}/.config/git/gpg.gitconfig" ]
+}
+
+@test "desktop mode deploys fontconfig fallback and install-fonts.sh dry-run succeeds" {
+    run env DOTFILES_ENV=desktop "${REPO_ROOT}/install.sh" --minimal --non-interactive
+    [ "$status" -eq 0 ]
+    [ -f "${TEST_HOME}/.config/fontconfig/conf.d/10-nerd-font-symbols.conf" ]
+    grep -Fq "Symbols Nerd Font Mono" "${TEST_HOME}/.config/fontconfig/conf.d/10-nerd-font-symbols.conf"
+
+    run bash "${REPO_ROOT}/scripts/install-fonts.sh" --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"JetBrainsMono"* ]]
+    [[ "$output" == *"NerdFontsSymbolsOnly"* ]]
+}
+
+@test "desktop mode without key.txt skips GPG import cleanly" {
+    run env DOTFILES_ENV=desktop "${REPO_ROOT}/install.sh" --profile full --no-packages --no-binaries --no-snaps --non-interactive
+    [ "$status" -eq 0 ]
+    [ ! -e "${TEST_HOME}/.config/git/gpg.gitconfig" ]
+    grep -Fq "Age identity not found" "${TEST_HOME}/.dotfiles-install.log"
+}
+
+@test "isolated age+gpg round-trip imports key in memory and enables git signing without plaintext files" {
+    if ! command -v gpg >/dev/null 2>&1; then
+        skip "gpg not installed"
+    fi
+
+    local work="${TEST_HOME}/gpg_work"
+    local src_gnupg="${work}/src_gnupg"
+    local dst_gnupg="${TEST_HOME}/.gnupg"
+    local fake_repo="${work}/repo"
+    mkdir -p "$src_gnupg" "$dst_gnupg" "$fake_repo"
+    chmod 700 "$src_gnupg" "$dst_gnupg"
+
+    # Generate a throwaway GPG keypair (no passphrase) and export pub/priv/ownertrust
+    GNUPGHOME="$src_gnupg" gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" rsa2048 sign 0
+    local test_fpr test_keyid
+    test_fpr="$(GNUPGHOME="$src_gnupg" gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/{print $10; exit}')"
+    test_keyid="${test_fpr: -16}"
+    GNUPGHOME="$src_gnupg" gpg --armor --export "$test_fpr" >"${work}/pub.asc"
+    GNUPGHOME="$src_gnupg" gpg --batch --armor --export-secret-keys "$test_fpr" >"${work}/priv.asc"
+    GNUPGHOME="$src_gnupg" gpg --export-ownertrust >"${work}/trust.txt"
+
+    # Generate a throwaway age keypair
+    mkdir -p "${TEST_HOME}/.config/chezmoi"
+    chmod 700 "${TEST_HOME}/.config/chezmoi"
+    chezmoi age-keygen -o "${TEST_HOME}/.config/chezmoi/key.txt" >/dev/null
+    chmod 600 "${TEST_HOME}/.config/chezmoi/key.txt"
+    local recipient
+    recipient="$(grep -o 'age1[0-9a-z]*' "${TEST_HOME}/.config/chezmoi/key.txt" | head -n 1)"
+
+    # Build a minimal temp repo using our real run_after_55-setup-gpg.sh.tmpl
+    mkdir -p "${fake_repo}/home/.chezmoiscripts" "${fake_repo}/secrets/gpg"
+    printf 'home\n' >"${fake_repo}/.chezmoiroot"
+    cp "${REPO_ROOT}/home/.chezmoiscripts/run_after_55-setup-gpg.sh.tmpl" "${fake_repo}/home/.chezmoiscripts/"
+    cat >"${fake_repo}/home/.chezmoi.toml.tmpl" <<EOF
+encryption = "age"
+[age]
+    identity = "{{ joinPath .chezmoi.homeDir ".config/chezmoi/key.txt" }}"
+    recipient = "${recipient}"
+[data]
+    env = "desktop"
+    is_container = false
+    is_wsl = false
+    is_desktop = true
+    profile = "full"
+    gpg_key_id = "${test_keyid}"
+    log_file = "{{ joinPath .chezmoi.homeDir ".dotfiles-install.log" }}"
+EOF
+
+    local enc_cfg="${work}/enc.toml"
+    cat >"$enc_cfg" <<EOF
+encryption = "age"
+[age]
+    identity = "${TEST_HOME}/.config/chezmoi/key.txt"
+    recipient = "${recipient}"
+EOF
+    chezmoi encrypt --config "$enc_cfg" -o "${fake_repo}/secrets/gpg/public_key.asc.age" "${work}/pub.asc"
+    chezmoi encrypt --config "$enc_cfg" -o "${fake_repo}/secrets/gpg/private_key.asc.age" "${work}/priv.asc"
+    chezmoi encrypt --config "$enc_cfg" -o "${fake_repo}/secrets/gpg/ownertrust.txt.age" "${work}/trust.txt"
+    rm -f "${work}/pub.asc" "${work}/priv.asc" "${work}/trust.txt"
+
+    run env GNUPGHOME="$dst_gnupg" chezmoi init --source "$fake_repo" --apply --force
+    [ "$status" -eq 0 ]
+
+    # Secret key imported with ultimate trust and git signing enabled
+    run env GNUPGHOME="$dst_gnupg" gpg --list-secret-keys "$test_keyid"
+    [ "$status" -eq 0 ]
+    run env GNUPGHOME="$dst_gnupg" gpg --check-trustdb
+    run env GNUPGHOME="$dst_gnupg" gpg --list-keys --with-colons "$test_keyid"
+    [[ "$output" == *"u:"* ]]
+    [ -f "${TEST_HOME}/.config/git/gpg.gitconfig" ]
+    grep -Fq "signingkey = ${test_keyid}" "${TEST_HOME}/.config/git/gpg.gitconfig"
+    grep -Fq "gpgsign = true" "${TEST_HOME}/.config/git/gpg.gitconfig"
+
+    # Zero plaintext .asc files anywhere under TEST_HOME
+    run find "$TEST_HOME" -maxdepth 4 -name '*.asc'
+    [ -z "$output" ]
+}
