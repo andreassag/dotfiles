@@ -58,38 +58,19 @@ FONTS=(
 )
 
 extract_fonts() {
-    local zip_file="$1"
+    local archive="$1"
     local dest_dir="$2"
+    local extract_dir="${archive}.extract"
 
-    mkdir -p "$dest_dir"
-    if command -v unzip >/dev/null 2>&1; then
-        unzip -oq "$zip_file" '*.ttf' '*.otf' -d "$dest_dir" 2>/dev/null || unzip -oq "$zip_file" -d "$dest_dir"
-        # Clean out non-font files if fallback unzip ran
-        find "$dest_dir" -type f ! \( -iname '*.ttf' -o -iname '*.otf' \) -delete
-    elif command -v python3 >/dev/null 2>&1; then
-        python3 - "$zip_file" "$dest_dir" <<'PY'
-import os, sys, zipfile
-zip_path, dest = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(zip_path) as zf:
-    for info in zf.infolist():
-        if info.is_dir():
-            continue
-        name = os.path.basename(info.filename)
-        if name.lower().endswith((".ttf", ".otf")):
-            target = os.path.join(dest, name)
-            with zf.open(info) as src, open(target, "wb") as dst:
-                dst.write(src.read())
-PY
-    else
-        log_warn "Neither unzip nor python3 is available to extract ${zip_file}"
-        return 1
-    fi
+    mkdir -p "$extract_dir" "$dest_dir"
+    tar -xJf "$archive" -C "$extract_dir"
+    find "$extract_dir" -type f \( -iname '*.ttf' -o -iname '*.otf' \) -exec install -m 0644 {} "$dest_dir/" \;
 }
 
 install_font() {
     local font_name="$1"
     local dest_dir="${FONT_DIR}/${font_name}"
-    local url="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/${font_name}.zip"
+    local url="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/${font_name}.tar.xz"
 
     if [[ "$UPGRADE" != "true" && -d "$dest_dir" ]]; then
         if [[ -n "$(find "$dest_dir" -maxdepth 2 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit)" ]]; then
@@ -103,22 +84,22 @@ install_font() {
         return 0
     fi
 
-    if ! command -v curl >/dev/null 2>&1; then
-        log_warn "curl is required to download ${font_name}; skipping"
+    if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+        log_warn "curl and tar are required to download ${font_name}; skipping"
         return 0
     fi
 
     local tmpdir
     tmpdir="$(mktemp -d)"
-    log_info "Downloading ${font_name} Nerd Font..."
-    if ! curl -fsSL --retry 2 --connect-timeout 15 -o "${tmpdir}/${font_name}.zip" "$url"; then
+    log_info "Downloading ${font_name} Nerd Font (.tar.xz)..."
+    if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 -o "${tmpdir}/${font_name}.tar.xz" "$url"; then
         log_warn "Failed to download ${url}; skipping ${font_name}"
         rm -rf "$tmpdir"
         return 0
     fi
 
     rm -rf "$dest_dir"
-    if ! extract_fonts "${tmpdir}/${font_name}.zip" "$dest_dir"; then
+    if ! extract_fonts "${tmpdir}/${font_name}.tar.xz" "$dest_dir"; then
         log_warn "Failed to extract ${font_name}; skipping"
         rm -rf "$tmpdir"
         return 0
