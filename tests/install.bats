@@ -247,12 +247,23 @@ EOF
 }
 
 @test "remote sh -c one-liner clones into ~/.local/share/chezmoi and applies dotfiles" {
+    local fake_origin="${TEST_HOME}/remote_origin"
+    mkdir -p "$fake_origin"
+    cp "${REPO_ROOT}/.chezmoiroot" "$fake_origin/"
+    cp -R "${REPO_ROOT}/home" "$fake_origin/"
+    cp -R "${REPO_ROOT}/scripts" "$fake_origin/"
+    git -C "$fake_origin" init -q -b test-branch
+    git -C "$fake_origin" config user.name "Test User"
+    git -C "$fake_origin" config user.email "test@example.com"
+    git -C "$fake_origin" add -A
+    git -C "$fake_origin" commit -q -m "test snapshot"
+
     local script_body
     script_body="$(cat "${REPO_ROOT}/install.sh")"
 
     run env DOTFILES_ENV=container sh -c "$script_body" -- \
-        --repo "file://${REPO_ROOT}" \
-        --branch feat/chezmoi-unified \
+        --repo "file://${fake_origin}" \
+        --branch test-branch \
         --minimal \
         --non-interactive
     [ "$status" -eq 0 ]
@@ -285,7 +296,11 @@ EOF
     run env DOTFILES_ENV=desktop "${REPO_ROOT}/install.sh" --profile full --no-packages --no-binaries --no-snaps --non-interactive
     [ "$status" -eq 0 ]
     [ ! -e "${TEST_HOME}/.config/git/gpg.gitconfig" ]
-    grep -Fq "Age identity not found" "${TEST_HOME}/.dotfiles-install.log"
+    if command -v gpg >/dev/null 2>&1; then
+        grep -Fq "Age identity not found" "${TEST_HOME}/.dotfiles-install.log"
+    else
+        grep -Fq "gpg not found" "${TEST_HOME}/.dotfiles-install.log"
+    fi
 }
 
 @test "isolated age+gpg round-trip imports key in memory and enables git signing without plaintext files" {
