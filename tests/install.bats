@@ -159,10 +159,208 @@ EOF
     [ -f "${TEST_HOME}/snap.calls" ]
     grep -Fxq 'rustup --classic' "${TEST_HOME}/snap.calls"
     grep -Fxq 'go --classic' "${TEST_HOME}/snap.calls"
-    grep -Fxq 'docker' "${TEST_HOME}/snap.calls"
     grep -Fxq 'antigravity --classic' "${TEST_HOME}/snap.calls"
     grep -Fxq 'multipass' "${TEST_HOME}/snap.calls"
+    run ! grep -Fq 'docker' "${TEST_HOME}/snap.calls"
     run ! grep -Fq 'code' "${TEST_HOME}/snap.calls"
+}
+
+@test "desktop mode configures official Docker APT repo and installs docker-ce packages" {
+    local sysbin="${TEST_HOME}/sysbin"
+    local real_tee real_install
+    real_tee="$(command -v tee)"
+    real_install="$(command -v install)"
+    build_isolated_sysbin "$sysbin"
+
+    rm -f "${sysbin}/tee" "${sysbin}/install"
+
+    cat >"${sysbin}/tee" <<EOF
+#!/usr/bin/env sh
+if [ "\${1:-}" = "/etc/apt/sources.list.d/docker.sources" ]; then
+    cat >"${TEST_HOME}/docker.sources.out"
+    exit 0
+fi
+exec "${real_tee}" "\$@"
+EOF
+    chmod +x "${sysbin}/tee"
+
+    cat >"${sysbin}/install" <<EOF
+#!/usr/bin/env sh
+for arg in "\$@"; do
+    case "\$arg" in
+        /etc/apt/keyrings | /etc/apt/keyrings/docker.asc)
+            echo "install \$*" >>"${TEST_HOME}/docker.calls"
+            exit 0
+            ;;
+    esac
+done
+exec "${real_install}" "\$@"
+EOF
+    chmod +x "${sysbin}/install"
+
+    cat >"${sysbin}/apt-get" <<EOF
+#!/usr/bin/env sh
+echo "apt-get \$*" >>"${TEST_HOME}/docker.calls"
+exit 0
+EOF
+    chmod +x "${sysbin}/apt-get"
+
+    cat >"${sysbin}/groupadd" <<EOF
+#!/usr/bin/env sh
+echo "groupadd \$*" >>"${TEST_HOME}/docker.calls"
+exit 0
+EOF
+    chmod +x "${sysbin}/groupadd"
+
+    cat >"${sysbin}/addgroup" <<EOF
+#!/usr/bin/env sh
+echo "addgroup \$*" >>"${TEST_HOME}/docker.calls"
+exit 0
+EOF
+    chmod +x "${sysbin}/addgroup"
+
+    cat >"${sysbin}/usermod" <<EOF
+#!/usr/bin/env sh
+echo "usermod \$*" >>"${TEST_HOME}/docker.calls"
+exit 0
+EOF
+    chmod +x "${sysbin}/usermod"
+
+    cat >"${sysbin}/dpkg-query" <<'EOF'
+#!/usr/bin/env sh
+exit 1
+EOF
+    chmod +x "${sysbin}/dpkg-query"
+
+    cat >"${sysbin}/dpkg" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "--print-architecture" ]; then
+    echo "amd64"
+    exit 0
+fi
+exit 1
+EOF
+    chmod +x "${sysbin}/dpkg"
+
+    cat >"${sysbin}/curl" <<'EOF'
+#!/usr/bin/env sh
+out=""
+prev=""
+for arg in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        out="$arg"
+    fi
+    prev="$arg"
+done
+if [ -n "$out" ]; then
+    printf '%s\n' "FAKE-DOCKER-GPG-KEY" >"$out"
+fi
+exit 0
+EOF
+    chmod +x "${sysbin}/curl"
+
+    cat >"${sysbin}/snap" <<'EOF'
+#!/usr/bin/env sh
+exit 1
+EOF
+    chmod +x "${sysbin}/snap"
+
+    cat >"${sysbin}/sudo" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "-n" ]; then shift; fi
+if [ "${1:-}" = "true" ]; then exit 0; fi
+if [ "${1:-}" = "env" ]; then
+    shift
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            *=*) shift ;;
+            *) break ;;
+        esac
+    done
+fi
+exec "$@"
+EOF
+    chmod +x "${sysbin}/sudo"
+
+    run env PATH="$sysbin" DOTFILES_ENV=desktop DOTFILES_PROFILE=full \
+        DOTFILES_INSTALL_PACKAGES=true DOTFILES_INSTALL_BINARIES=false \
+        DOTFILES_INSTALL_SNAPS=false DOTFILES_NON_INTERACTIVE=true \
+        "${REPO_ROOT}/install.sh"
+    [ "$status" -eq 0 ]
+
+    if [ ! -f /etc/apt/sources.list.d/docker.sources ] && [ ! -f /etc/apt/sources.list.d/docker.list ]; then
+        [ -f "${TEST_HOME}/docker.sources.out" ]
+        grep -Fq "URIs: https://download.docker.com/linux/" "${TEST_HOME}/docker.sources.out"
+        grep -Fq "Architectures: amd64" "${TEST_HOME}/docker.sources.out"
+        grep -Fq "Signed-By: /etc/apt/keyrings/docker.asc" "${TEST_HOME}/docker.sources.out"
+        grep -Fq "install -m 0644" "${TEST_HOME}/docker.calls"
+    fi
+    grep -Fq "apt-get install -y -qq" "${TEST_HOME}/docker.calls"
+    grep -Fq "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin" "${TEST_HOME}/docker.calls"
+}
+
+@test "desktop mode skips docker-ce APT install when docker snap is present" {
+    local sysbin="${TEST_HOME}/sysbin"
+    build_isolated_sysbin "$sysbin"
+
+    cat >"${sysbin}/apt-get" <<EOF
+#!/usr/bin/env sh
+echo "apt-get \$*" >>"${TEST_HOME}/docker.calls"
+exit 0
+EOF
+    chmod +x "${sysbin}/apt-get"
+
+    cat >"${sysbin}/dpkg-query" <<'EOF'
+#!/usr/bin/env sh
+exit 1
+EOF
+    chmod +x "${sysbin}/dpkg-query"
+
+    cat >"${sysbin}/dpkg" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "--print-architecture" ]; then
+    echo "amd64"
+    exit 0
+fi
+exit 1
+EOF
+    chmod +x "${sysbin}/dpkg"
+
+    cat >"${sysbin}/snap" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "list" ] && [ "${2:-}" = "docker" ]; then
+    echo "docker 29.0 latest/stable"
+    exit 0
+fi
+exit 1
+EOF
+    chmod +x "${sysbin}/snap"
+
+    cat >"${sysbin}/sudo" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "-n" ]; then shift; fi
+if [ "${1:-}" = "true" ]; then exit 0; fi
+if [ "${1:-}" = "env" ]; then
+    shift
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            *=*) shift ;;
+            *) break ;;
+        esac
+    done
+fi
+exec "$@"
+EOF
+    chmod +x "${sysbin}/sudo"
+
+    run env PATH="$sysbin" DOTFILES_ENV=desktop DOTFILES_PROFILE=full \
+        DOTFILES_INSTALL_PACKAGES=true DOTFILES_INSTALL_BINARIES=false \
+        DOTFILES_INSTALL_SNAPS=false DOTFILES_NON_INTERACTIVE=true \
+        "${REPO_ROOT}/install.sh"
+    [ "$status" -eq 0 ]
+
+    grep -Fq "Docker snap is currently installed" "${TEST_HOME}/.dotfiles-install.log"
+    run ! grep -Fq "docker-ce" "${TEST_HOME}/docker.calls"
 }
 
 @test "creates ~/.local/bin/fd and ~/.local/bin/bat shims for fdfind/batcat" {

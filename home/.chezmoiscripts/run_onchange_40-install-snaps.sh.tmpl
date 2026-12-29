@@ -89,22 +89,4 @@ if [[ ${#missing_specs[@]} -gt 0 ]]; then
 else
     log_msg "INFO" "All ${#SNAP_SPECS[@]} dev snaps are already installed"
 fi
-
-# Ensure docker group membership when docker snap is installed
-target_user="${USER:-$(id -un)}"
-user_groups=" $(id -nG "$target_user" 2>/dev/null || true) "
-if snap list docker >/dev/null 2>&1 && [[ "$user_groups" != *" docker "* ]]; then
-    if prepare_privilege; then
-        if ! getent group docker >/dev/null 2>&1; then
-            log_msg "INFO" "Creating system group 'docker'"
-            "${SUDO_CMD[@]}" addgroup --system docker >/dev/null 2>&1 || "${SUDO_CMD[@]}" groupadd --system docker >/dev/null 2>&1 || true
-        fi
-        log_msg "INFO" "Adding user '${target_user}' to group 'docker' (re-login required)"
-        "${SUDO_CMD[@]}" usermod -aG docker "$target_user" || log_msg "WARN" "Could not add '${target_user}' to group 'docker'"
-        log_msg "INFO" "Restarting docker snap so /var/run/docker.sock picks up the 'docker' group"
-        "${SUDO_CMD[@]}" snap restart docker >/dev/null 2>&1 || log_msg "WARN" "Could not restart docker snap; run 'sudo snap restart docker' manually"
-    else
-        log_msg "WARN" "Privilege escalation unavailable; run 'sudo usermod -aG docker ${target_user}' manually if desired"
-    fi
-fi
 {{- end }}

@@ -34,7 +34,7 @@ It detects the environment automatically and adapts accordingly:
 
 - **Containers (Codespaces / Dev Containers):** Lightweight CLI setup (`ripgrep`, `fd`, `bat`, `fzf`, `jq`, `tmux`, `starship`, `eza`, `zoxide`, `delta`, `direnv`) with an ASCII prompt. Leaves container Git and shell settings intact.
 - **WSL2:** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, GPG signing (when `key.txt` is present), Windows interop shortcuts (`e`, `clip`, `wslopen`, `clipboard_copy`/`clipboard_paste`), `/etc/wsl.conf` sync, and a `wsl-cleanup` command.
-- **Desktop (Ubuntu/Debian):** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, GPG signing (when `key.txt` is present), JetBrainsMono & Symbols Nerd Fonts (with Fontconfig fallback and GNOME monospace config), Wayland clipboard integration, and dev snaps (`rustup`, `go`, `docker`, `antigravity`, `code`, `multipass`).
+- **Desktop (Ubuntu/Debian):** Full CLI toolchain plus `uv`/`uvx`, `node`/`npm`, GPG signing (when `key.txt` is present), JetBrainsMono & Symbols Nerd Fonts (with Fontconfig fallback and GNOME monospace config), Wayland clipboard integration, official Docker Engine APT packages (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`), and dev snaps (`rustup`, `go`, `antigravity`, `code`, `multipass`).
 
 `vim` and `neovim` are excluded. The default editor is `code --wait` inside VS Code/Codespaces, falling back to `nano` then `vi`.
 

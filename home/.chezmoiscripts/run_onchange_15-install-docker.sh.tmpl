@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_FILE={{ .log_file | quote }}
+log_msg() {
+    local level="$1"
+    local msg="$2"
+    local ts
+    ts="$(date '+%Y-%m-%d %H:%M:%S')"
+    if [[ "$level" == "WARN" || "$level" == "ERROR" ]]; then
+        printf '[%s] %s\n' "$level" "$msg" >&2
+    else
+        printf '[%s] %s\n' "$level" "$msg"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    printf '[%s] [%s] %s\n' "$ts" "$level" "$msg" >>"$LOG_FILE" 2>/dev/null || true
+}
+
+{{- if or (ne .profile "full") (not .is_desktop) (not .install_packages) }}
+log_msg "INFO" "Skipping Docker Engine installation (profile={{ .profile }}, env={{ .env }}, install_packages={{ .install_packages }})"
+exit 0
+{{- else }}
+if ! command -v apt-get >/dev/null 2>&1 || ! command -v dpkg-query >/dev/null 2>&1 || ! command -v dpkg >/dev/null 2>&1; then
+    log_msg "WARN" "This dotfiles repo targets Debian/Ubuntu (apt-get/dpkg not found); skipping Docker Engine installation"
+    exit 0
+fi
+
+SUDO_CMD=()
+_TMP_KEY=""
+
+cleanup_tmp_key() {
+    if [[ -n "$_TMP_KEY" && -f "$_TMP_KEY" ]]; then
+        rm -f "$_TMP_KEY"
+    fi
+}
+
+prepare_privilege() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        SUDO_CMD=()
+        return 0
+    fi
+    if [[ ${#SUDO_CMD[@]} -gt 0 ]]; then
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        return 1
+    fi
+    if sudo -n true 2>/dev/null; then
+        SUDO_CMD=(sudo -n)
+        return 0
+    fi
+    {{- if and (not .non_interactive) (not .is_container) }}
+    if [[ -t 0 && -z "${CI:-}" ]]; then
+        log_msg "INFO" "Requesting sudo credentials for Docker Engine installation..."
+        if sudo -v; then
+            SUDO_CMD=(sudo)
+            return 0
+        fi
+    fi
+    {{- end }}
+    return 1
+}
+
+is_pkg_installed() {
+    local status
+    status="$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)"
+    [[ "$status" == *"install ok installed"* ]]
+}
+
+ensure_docker_group() {
+    local target_user user_groups
+    target_user="${USER:-$(id -un)}"
+    user_groups=" $(id -nG "$target_user" 2>/dev/null || true) "
+    if [[ "$user_groups" == *" docker "* ]]; then
+        return 0
+    fi
+    if getent group docker 2>/dev/null | awk -F: -v u="$target_user" '{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) found=1} END{exit !found}'; then
+        log_msg "INFO" "User '${target_user}' is already listed in group 'docker' (log out and back in to activate)"
+        return 0
+    fi
+    if ! prepare_privilege; then
+        log_msg "WARN" "Privilege escalation unavailable; run 'sudo usermod -aG docker ${target_user}' manually to use Docker without sudo"
+        return 0
+    fi
+    if ! getent group docker >/dev/null 2>&1; then
+        log_msg "INFO" "Creating system group 'docker'"
+        "${SUDO_CMD[@]}" groupadd --system docker >/dev/null 2>&1 || "${SUDO_CMD[@]}" addgroup --system docker >/dev/null 2>&1 || true
+    fi
+    log_msg "INFO" "Adding user '${target_user}' to group 'docker' (log out and back in to activate)"
+    "${SUDO_CMD[@]}" usermod -aG docker "$target_user" || log_msg "WARN" "Could not add '${target_user}' to group 'docker'"
+}
+
+DOCKER_PKGS=(
+{{- range .docker.apt }}
+    {{ . | quote }}
+{{- end }}
+)
+
+missing_pkgs=()
+for pkg in "${DOCKER_PKGS[@]}"; do
+    if ! is_pkg_installed "$pkg"; then
+        missing_pkgs+=("$pkg")
+    fi
+done
+
+if [[ ${#missing_pkgs[@]} -eq 0 ]]; then
+    log_msg "INFO" "All ${#DOCKER_PKGS[@]} Docker Engine APT packages are already installed"
+    ensure_docker_group
+    exit 0
+fi
+
+# Avoid conflicting with an existing Docker snap installation
+if command -v snap >/dev/null 2>&1 && snap list docker >/dev/null 2>&1; then
+    log_msg "WARN" "Docker snap is currently installed; skipping Docker Engine APT install to avoid conflicts."
+    log_msg "WARN" "Back up any snap Docker data if needed, run 'sudo snap remove --purge docker', then re-run 'chezmoi apply'."
+    exit 0
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+    log_msg "WARN" "curl not found; skipping Docker Engine repository setup"
+    exit 0
+fi
+
+# Detect Debian/Ubuntu repo coordinates from /etc/os-release
+repo_distro=""
+codename=""
+if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    os_id="$(. /etc/os-release && printf '%s' "${ID:-}")"
+    # shellcheck source=/dev/null
+    os_id_like="$(. /etc/os-release && printf '%s' "${ID_LIKE:-}")"
+    # shellcheck source=/dev/null
+    ubuntu_codename="$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-}")"
+    # shellcheck source=/dev/null
+    version_codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+
+    case "$os_id" in
+        ubuntu)
+            repo_distro="ubuntu"
+            codename="${ubuntu_codename:-$version_codename}"
+            ;;
+        debian)
+            repo_distro="debian"
+            codename="$version_codename"
+            ;;
+        *)
+            if [[ " ${os_id_like} " == *" ubuntu "* && -n "$ubuntu_codename" ]]; then
+                repo_distro="ubuntu"
+                codename="$ubuntu_codename"
+            elif [[ " ${os_id_like} " == *" debian "* && -n "$version_codename" ]]; then
+                repo_distro="debian"
+                codename="$version_codename"
+            fi
+            ;;
+    esac
+fi
+
+if [[ -z "$repo_distro" || -z "$codename" ]]; then
+    log_msg "WARN" "Could not determine Debian/Ubuntu codename from /etc/os-release; skipping Docker Engine installation"
+    exit 0
+fi
+
+arch="$(dpkg --print-architecture)"
+repo_base="https://download.docker.com/linux/${repo_distro}"
+keyrings_dir="/etc/apt/keyrings"
+key_path="${keyrings_dir}/docker.asc"
+sources_path="/etc/apt/sources.list.d/docker.sources"
+legacy_list_path="/etc/apt/sources.list.d/docker.list"
+
+if ! prepare_privilege; then
+    log_msg "WARN" "Privilege escalation unavailable; skipping Docker Engine APT install of: ${missing_pkgs[*]}"
+    exit 0
+fi
+
+# Configure official Docker APT repository if not already present
+if [[ ! -f "$sources_path" && ! -f "$legacy_list_path" ]]; then
+    if ! curl -fsSI "${repo_base}/dists/${codename}/Release" >/dev/null 2>&1; then
+        log_msg "WARN" "Docker APT repository not available for ${repo_distro}/${codename}; skipping Docker Engine installation"
+        exit 0
+    fi
+
+    log_msg "INFO" "Configuring official Docker APT repository (${repo_distro}/${codename}, ${arch})"
+    "${SUDO_CMD[@]}" install -m 0755 -d "$keyrings_dir"
+
+    _TMP_KEY="$(mktemp)"
+    trap cleanup_tmp_key EXIT
+    if ! curl -fsSL "${repo_base}/gpg" -o "$_TMP_KEY"; then
+        log_msg "WARN" "Failed to download Docker GPG key from ${repo_base}/gpg; skipping Docker Engine installation"
+        exit 0
+    fi
+    "${SUDO_CMD[@]}" install -m 0644 "$_TMP_KEY" "$key_path"
+    cleanup_tmp_key
+    _TMP_KEY=""
+    trap - EXIT
+
+    "${SUDO_CMD[@]}" tee "$sources_path" >/dev/null <<EOF
+Types: deb
+URIs: ${repo_base}
+Suites: ${codename}
+Components: stable
+Architectures: ${arch}
+Signed-By: ${key_path}
+EOF
+fi
+
+log_msg "INFO" "Updating apt package lists for Docker repository..."
+"${SUDO_CMD[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+
+log_msg "INFO" "Installing ${#missing_pkgs[@]} Docker Engine APT packages: ${missing_pkgs[*]}"
+if ! "${SUDO_CMD[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold \
+    "${missing_pkgs[@]}"; then
+    log_msg "WARN" "Failed to install Docker Engine APT packages: ${missing_pkgs[*]}"
+    exit 0
+fi
+
+ensure_docker_group
+{{- end }}
