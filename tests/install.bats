@@ -470,6 +470,18 @@ EOF
     [ -f "${TEST_HOME}/.bashrc" ]
 }
 
+@test "local install.sh persists sourceDir so chezmoi works without --source" {
+    run env DOTFILES_ENV=container "${REPO_ROOT}/install.sh" --minimal --non-interactive
+    [ "$status" -eq 0 ]
+
+    run chezmoi source-path
+    [ "$status" -eq 0 ]
+    [ "$output" = "${REPO_ROOT}/home" ]
+
+    run chezmoi diff
+    [ "$status" -eq 0 ]
+}
+
 @test "container mode omits ~/.gnupg, ~/.config/fontconfig, and gpg.gitconfig" {
     run env CODESPACES=true "${REPO_ROOT}/install.sh" --profile standard --no-packages --no-binaries
     [ "$status" -eq 0 ]

@@ -70,6 +70,7 @@
     {{- end -}}
 {{- end -}}
 
+sourceDir = {{ .chezmoi.workingTree | quote }}
 umask = 0o022
 encryption = "age"
 
