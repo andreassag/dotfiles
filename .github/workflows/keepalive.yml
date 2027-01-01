@@ -30,7 +30,16 @@ jobs:
         env:
           FORCE_COMMIT: ${{ inputs.force || 'false' }}
         run: |
+          set -euo pipefail
           last_commit_epoch="$(git log -1 --format=%ct)"
+          keepalive_ref="$(git ls-remote --heads origin keep-alive)"
+          if [ -n "$keepalive_ref" ]; then
+            git fetch --depth=1 origin keep-alive
+            keepalive_epoch="$(git log -1 --format=%ct FETCH_HEAD)"
+            if [ "$keepalive_epoch" -gt "$last_commit_epoch" ]; then
+              last_commit_epoch="$keepalive_epoch"
+            fi
+          fi
           now_epoch="$(date +%s)"
           age_days="$(( (now_epoch - last_commit_epoch) / 86400 ))"
           echo "Days since last commit: ${age_days}"
@@ -38,9 +47,15 @@ jobs:
           if [ "$FORCE_COMMIT" = "true" ] || [ "$age_days" -ge 50 ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [ -n "$keepalive_ref" ]; then
+              git checkout -B keep-alive FETCH_HEAD
+            else
+              git checkout --orphan keep-alive
+              git rm -rf .
+            fi
             git commit --allow-empty -m "chore: keepalive scheduled workflows [skip ci]"
-            git push
-            echo "Pushed keepalive commit."
+            git push origin HEAD:refs/heads/keep-alive
+            echo "Pushed keepalive commit to keep-alive branch."
           else
             echo "Repository is active (${age_days} < 50 days); no keepalive commit needed."
           fi
